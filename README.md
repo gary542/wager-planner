@@ -1,0 +1,95 @@
+# Wager planner
+
+Personal soccer wager planner for Gary Westwood. Stage 1 is the paper-style card of the day's matches in **W/D/L** (home win / draw / away win), with each outcome switchable so it drops out of the permutations. Stage 2 marks outcome pairs that share more than 3 permutations. Stage 3 turns that card into Template 1 and lets a match be exchanged for an unused match to make further templates. Stage 4 adds odds under each outcome and a total for every permutation. Stage 5 lists, for each template, the outcomes switched off while another outcome of the same match is still on.
+
+Later stages can add more of the paper layout. Matches, outcome toggles, permutation counting, and pair-limit marking stay in separate modules so those additions can land without rewriting the core.
+
+## What stage 1 does
+
+- Pick a wagering day (defaults to today).
+- Show every match: kick-off, home v away, league if known, and **W / D / L** buttons.
+- Tap an outcome to turn it off (crossed out / dimmed). Tap again to turn it back on.
+- Live permutation count: the product of the outcomes still on for each match.
+- If a match has W, D and L all off, the count is 0, because a permutation needs one outcome from every match.
+- View the permutation list, 50 at a time.
+- Add, edit, and remove matches by hand.
+- Persist each day's matches and on/off state in the browser (`localStorage`).
+- First load seeds a **labelled sample day** of fictional teams. It is not a real fixture list.
+
+## What stage 2 does
+
+- Considers every pair of still-on outcomes from two different matches.
+- Counts how many current permutations contain both. That count is the product of the still-on outcomes on all the other matches, so the board does not need to list every permutation.
+- Marks a pair when the count is **more than 3**. A count of exactly 3 is allowed. The limit lives in `PAIR_REPEAT_LIMIT` in `js/pairLimits.js`.
+- Marks the matching W/D/L buttons, lists the over-limit pairs highest count first, and marks those outcomes again in the permutation list.
+- Recalculates when outcomes are toggled, matches change, or the day changes. Marking only: permutations are not removed.
+
+## What stage 3 does
+
+- The current card is **Template 1**.
+- Unused matches belong to the day but are not in any template.
+- Choose a match to take out and an unused match to bring in. The source template stays as it was; the swap creates the next template.
+- The incoming match starts with W, D and L on. Each template keeps its own on/off choices.
+- Every template has its own pair marks, over-limit list, and permutation count.
+- Saved stage 1/2 days migrate so their matches become Template 1.
+
+## What stage 4 does
+
+- Each W, D and L box has a small odds field. Typing odds does not turn the outcome on or off.
+- Decimal odds such as 1.85 are accepted. Fractional odds such as 5/2 are converted to decimal.
+- Odds belong to the match, so the same fixture keeps one set of prices in every template. On/off choices stay per template.
+- Each permutation **adds** the odds of its outcomes, labelled **Total odds**, to mimic a bet slip.
+- If any outcome on that line has no usable odds, the total is shown as incomplete. A blank is never treated as zero.
+- Turned-off outcomes stay out of the permutations.
+- Odds are saved with the rest of the day. Older saves load with blank odds.
+
+## What stage 5 does
+
+- Each template has its own unused-outcome list, based only on that template's W/D/L choices.
+- An outcome is listed when it is switched off in that template and at least one other outcome of the same match is still on.
+- If all three outcomes of a match are on, or all three are off, none of them are listed.
+- Only matches in that template are considered.
+- Each listed outcome shows its match, kick-off, and odds if odds are entered. Matches stay in kick-off order, with a count. An empty list says so.
+- The list updates when outcomes are toggled, matches are exchanged, or the template changes.
+
+No ads, no analytics, no paid odds or fixtures APIs.
+
+## Run locally
+
+You need Node.js 18 or newer.
+
+```bash
+npm start
+```
+
+Open [http://localhost:3000](http://localhost:3000).
+
+## Tests
+
+```bash
+npm test
+```
+
+Tests cover permutation counting, listing, pagination, pair-limit marking, templates, exchanges, odds totals, unused-outcome lists, and saving/loading a day.
+
+## Project layout
+
+- `index.html`, `css/styles.css`, `js/app.js` — mobile-first UI
+- `js/permutations.js` — count, list, and pagination
+- `js/pairLimits.js` — over-limit pair counts and marks
+- `js/templates.js` — templates, unused matches, and exchanges
+- `js/odds.js` — odds parsing and permutation totals
+- `js/unusedOutcomes.js` — per-template unused-outcome lists
+- `js/model.js` — match records and the sample day
+- `js/storage.js` — `localStorage` persistence
+- `js/dates.js` — local wagering-day helpers
+- `server.js` — tiny static file server
+- `tests/` — Node test runner
+
+## Outcome labels
+
+The app uses **W/D/L** everywhere:
+
+- **W** — home win
+- **D** — draw
+- **L** — away win

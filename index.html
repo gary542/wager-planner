@@ -1,0 +1,110 @@
+<!DOCTYPE html>
+<html lang="en-GB">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light" />
+    <title>Wager planner · Stage 5</title>
+    <link rel="icon" href="favicon.svg" type="image/svg+xml" />
+    <link rel="stylesheet" href="css/styles.css" />
+  </head>
+  <body>
+    <a class="skip-link" href="#templates">Skip to templates</a>
+
+    <header class="app-header">
+      <p class="eyebrow">Personal planner · Stage 5</p>
+      <h1>Wager planner</h1>
+      <p class="lede">
+        Matches for the wagering day in W/D/L. Tap an outcome to turn it off and drop it from the permutations.
+        Type the odds under each outcome. Each permutation adds those odds so you can see what the accumulator is worth.
+        Each template lists outcomes switched off while another outcome of the same match is still on.
+        Outcomes that share more than 3 permutations with another match are marked.
+        Exchange a match for an unused one to make another template.
+      </p>
+    </header>
+
+    <main>
+      <section class="panel date-panel" aria-labelledby="day-heading">
+        <div class="date-row">
+          <div>
+            <h2 id="day-heading">Wagering day</h2>
+            <p id="day-label" class="day-label"></p>
+          </div>
+          <label class="date-field">
+            <span>Choose date</span>
+            <input id="date-picker" type="date" />
+          </label>
+        </div>
+      </section>
+
+      <p id="sample-banner" class="banner" hidden>
+        Sample day — fictional matches for trying the layout. These are not real fixtures.
+      </p>
+
+      <section class="panel" aria-labelledby="unused-heading">
+        <div class="section-head">
+          <h2 id="unused-heading">Unused matches</h2>
+          <p id="unused-count" class="pair-count">0 unused</p>
+        </div>
+        <p class="hint">These belong to the day but are not in any template. Use one to exchange a match out of a template.</p>
+        <div id="unused-list" class="unused-list"></div>
+        <p id="unused-empty" class="empty" hidden>No unused matches. Add one below if you want a spare for an exchange.</p>
+      </section>
+
+      <section id="templates" class="templates-section" aria-labelledby="templates-heading">
+        <div class="section-head templates-head">
+          <h2 id="templates-heading">Templates</h2>
+        </div>
+        <div id="template-tabs" class="template-tabs" role="tablist" aria-label="Templates"></div>
+        <div id="template-panels" class="template-panels"></div>
+      </section>
+
+      <section class="panel" aria-labelledby="form-heading">
+        <h2 id="form-heading">Add a match</h2>
+        <form id="match-form" class="match-form" novalidate>
+          <input type="hidden" id="match-id" />
+          <label>
+            <span>Kick-off</span>
+            <input id="kickoff" name="kickoff" type="time" required />
+          </label>
+          <label>
+            <span>Home team</span>
+            <input id="home" name="home" type="text" autocomplete="off" required />
+          </label>
+          <label>
+            <span>Away team</span>
+            <input id="away" name="away" type="text" autocomplete="off" required />
+          </label>
+          <label>
+            <span>League <em>(optional)</em></span>
+            <input id="league" name="league" type="text" autocomplete="off" />
+          </label>
+          <label id="destination-field">
+            <span>Add to</span>
+            <select id="match-destination"></select>
+          </label>
+          <p id="form-error" class="form-error" hidden></p>
+          <div class="form-actions">
+            <button type="submit" id="form-submit" class="btn btn-primary">Add match</button>
+            <button type="button" id="form-cancel" class="btn btn-ghost" hidden>Cancel edit</button>
+          </div>
+        </form>
+        <div class="day-actions">
+          <button type="button" id="load-sample" class="btn btn-secondary">Load sample day</button>
+          <button type="button" id="clear-day" class="btn btn-ghost">Clear this day</button>
+        </div>
+      </section>
+    </main>
+
+    <footer class="app-footer">
+      <p>Saved in this browser only. No ads, no analytics, no live fixture feed.</p>
+    </footer>
+
+    <div class="sticky-count" aria-live="polite">
+      <span>Permutations <strong id="sticky-count">0</strong></span>
+      <span>Over-limit pairs <strong id="sticky-pairs">0</strong></span>
+    </div>
+
+    <script type="module" src="js/app.js"></script>
+  </body>
+</html>
