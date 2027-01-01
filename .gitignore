@@ -1,3 +1,8 @@
 node_modules/
 .DS_Store
 *.log
+.env
+setup.php
+.wager-planner/
+initial-code.txt
+wager-planner-starter-code.txt

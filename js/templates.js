@@ -1,7 +1,7 @@
-import { createId, createMatch, defaultOutcomes, sortMatches } from "./model.js?v=fr3";
-import { normaliseOdds, storedOddsValue } from "./odds.js?v=fr3";
-import { OUTCOMES } from "./permutations.js?v=fr3";
-import { analysePairLimits } from "./pairLimits.js?v=fr3";
+import { createId, createMatch, defaultOutcomes, sortMatches } from "./model.js?v=fr4";
+import { normaliseOdds, storedOddsValue } from "./odds.js?v=fr4";
+import { OUTCOMES } from "./permutations.js?v=fr4";
+import { analysePairLimits } from "./pairLimits.js?v=fr4";
 
 export function templateName(index) {
   return `Template ${index + 1}`;

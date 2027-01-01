@@ -1,5 +1,5 @@
-import { distanceToSegment } from "./routes.js?v=fr3";
-import { OUTCOMES, formatCount } from "./permutations.js?v=fr3";
+import { distanceToSegment } from "./routes.js?v=fr4";
+import { OUTCOMES, formatCount } from "./permutations.js?v=fr4";
 import {
   linkRouteIndex,
   linkSlot,
@@ -7,7 +7,7 @@ import {
   overlayRouteColour,
   skippedOverlayMatchIds,
   templateLineDash,
-} from "./overlay.js?v=fr3";
+} from "./overlay.js?v=fr4";
 
 const colours = ["#166944", "#9e3e14", "#285baa", "#803895", "#006c7c", "#952654"];
 export function layerColour(layer) {

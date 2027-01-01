@@ -13,7 +13,7 @@ Later stages can add more of the paper layout. Matches, outcome toggles, permuta
 - If a match has W, D and L all off, the count is 0, because a permutation needs one outcome from every match.
 - View the permutation list, 50 at a time.
 - Add, edit, and remove matches by hand.
-- Persist each day's matches and on/off state in the browser (`localStorage`).
+- Save each day's matches and on/off state on the server.
 - First load seeds a **labelled sample day** of fictional teams. It is not a real fixture list.
 
 ## What stage 2 does
@@ -60,12 +60,12 @@ Later stages can add more of the paper layout. Matches, outcome toggles, permuta
 
 - The template draws all routes up to 250, including all 243 routes on the five-match sample. Above 250, it draws the current page of 50 routes plus any highlight from another page. Use **Previous** and **Next** under the route list to change pages. Counts, marks, outlay and returns still cover the full card.
 - Each route is a straight line from the bottom of its chosen box to the top of the chosen box on the next match. The line goes straight down when the outcome stays the same, and diagonally when it changes. Routes that share a segment are fanned across the box so the colours stay apart.
-- The page opens with no highlight. Previous route and Next route step a highlight through the permutations. A highlighted route is thicker and fully opaque, and the others fade.
+- A new card opens with no highlight. Previous route and Next route step a highlight through the permutations. A highlighted route is thicker and fully opaque, and the others fade.
 - Each route's colour appears as a swatch in the permutation list and in the route list, next to that wager, its **Total odds**, and both returns.
 - Tap a permutation, a route in the route list, or a drawn route to highlight it. Tap it again to clear the highlight.
 - Switched-off outcomes never appear on a route. Each template keeps its own drawing and highlight.
 - If the highlighted permutation disappears after a toggle, the highlight clears. When the count is 0, no routes are drawn.
-- The highlight stays in the page. It is not added to the saved day.
+- The last highlight and list pages are saved with the current view.
 
 ## Snapshots and Overlay
 
@@ -74,7 +74,7 @@ Later stages can add more of the paper layout. Matches, outcome toggles, permuta
 3. The diagram includes every combination from the visible layers, even while you page through the text list. A route in two layers counts once in each. Tap a legend entry to mute or restore that layer.
 4. Use **Show route** with a layer and a route number to highlight a specific combination and see its returns. The text list alternates layers, 50 entries per page.
 
-Snapshots are stored in this browser with their wagering day. A snapshot stores the choices needed to reproduce all routes. Editing or removing a live match leaves the snapshot unchanged. Delete a snapshot from Overlay. Clearing a day or replacing it with sample data also removes that day’s snapshots.
+Snapshots are saved on the server with their wagering day. A snapshot stores the choices needed to reproduce all routes. Editing or removing a live match leaves the snapshot unchanged. Delete a snapshot from Overlay. Clearing a day or replacing it with sample data also removes that day’s snapshots.
 
 The diagram draws snapshots first and live templates on top. Each layer gets a separate part of each W/D/L box and its own line style. S1, S2 and so on mark snapshots. T1, T2 and so on mark live templates. Different saved prices on a shared match appear beside their layer labels. A rescheduled match has separate rows at the old and new kick-off times.
 
@@ -92,36 +92,41 @@ The last match changes fastest in the W/D/L list. The planner uses the number of
 
 Each enabled price appears in as many lines as there are combinations of the other matches. This gives the added return across all lines. For the bookmaker return, the planner sums the enabled prices for each match, multiplies those sums together, then multiplies by the stake. A missing enabled price still leaves both returns incomplete.
 
-The browser keeps the same saved days and storage key. There is no need to clear site data after updating.
+## Logging in and picking up where you left off
+
+One six-digit passcode opens a single shared planner. Everyone who knows the code can view and change all days. The server checks the passcode, pauses login for a minute after five incorrect attempts and issues a 12-hour session cookie. **Change passcode** requires the current code and ends other sessions.
+
+On the first login, use the same browser profile and site address that hold your existing planner. When the server has no saved planner yet, the app imports the old browser save and waits for the server to confirm it before removing that browser copy. An existing server save always takes priority. Older copies on other browsers stay on those devices and are not merged automatically.
+
+- **Saved** means your changes have reached the server. The planner saves the selected day, matches, odds, stakes, templates, snapshots and position, including the active overlay, highlighted route, list pages, scroll position and match form draft.
+- **Log out** finishes saving before ending the session. If the connection drops, retry or download a JSON copy before leaving. Closing a tab while it says **Saving…** can interrupt the save.
+- If another device saved a newer revision, the planner protects that version. Download the outstanding edits before reloading. The JSON copy is for manual recovery.
+- The saved state is limited to 8 MiB per request. The server stores the choices needed to draw the routes, so the file size does not grow with the number of permutations.
 
 ## Run locally
 
-You need Node.js 18 or newer.
+Use Node.js 18 or newer and run `npm start`. Open [http://127.0.0.1:3000](http://127.0.0.1:3000).
 
-```bash
-npm start
-```
+On first launch the server writes a random starter passcode to `~/.wager-planner/initial-code.txt`. Change the code in the planner to remove that file. Alternatively set the environment variable `WAGER_PIN` to six digits before the first launch. The server stores the passcode hash and planner in `~/.wager-planner/`. Override that location with `WAGER_DATA_DIR` if needed. Use a single Node process and a persistent directory. A restart ends Node sessions and keeps the planner. If using a reverse proxy, serve the site over HTTPS and set `WAGER_SECURE=1`.
 
-Open [http://localhost:3000](http://localhost:3000).
+## Deploy on PHP hosting
 
-## Deploy
+Use HTTPS, PHP 8.1 or later with file sessions, and persistent writable storage outside the document root. The planner needs a server to log in and save. A static file host alone cannot run it. No database setup is needed.
 
-The live static host can cache `js` and `css` for a week. Each release must use a fresh `?v=` token on `index.html` and on every relative import in `js/*.js`, or a browser can mix a new module with an old cached one.
+1. Upload `index.html`, `favicon.svg`, `css/`, `js/`, `api.php` and the Apache `.htaccess` to the site. Retain the previous site address for migration.
+2. For the private ZIP, upload the included `setup.php` too. Keep the separate starter code file private and off the website. For deployments from source, set a private six-digit `WAGER_PIN` environment variable before first use instead. Never commit either credential.
+3. Log in, wait for **Saved**, check your days, then use **Change passcode**. After setup you can remove `setup.php` or unset `WAGER_PIN`. Replacing the installer does not reset an existing account.
+4. Back up `account.json` and `planner.json` privately. The default data folder is named `.wager-planner-<id>` one level above the web root. Its ID depends on the absolute installation path. To keep the data when moving the site, set `WAGER_DATA_DIR` to that same private directory or copy the files to the new private directory. Keep the PHP and Node data folders separate because they use different passcode formats.
 
-1. Change `TOKEN` in `scripts/set-version.mjs`.
-2. Run `npm run set-version`.
-3. Run `npm test`. The cache-version test fails if any asset or import is missing the current token, or uses a different one.
-4. Upload the site, including `.htaccess`. That file asks browsers to revalidate `.html`, `.js`, and `.css`.
+### Asset updates
 
-This release uses token `fr3`.
+The host can cache JS and CSS for a week. Each release uses a fresh `?v=` token for assets and relative imports. Change `TOKEN` in `scripts/set-version.mjs`, run `npm run set-version`, then `npm test` and upload the site. This release uses `fr4`.
 
 ## Tests
 
-```bash
-npm test
-```
+Run `npm test` for the planner and Node API. Set `TEST_PHP` to a PHP CLI executable to run the same API tests on PHP, for example `TEST_PHP=php npm test`. API tests use isolated temporary directories. They cover login, session revocation, rate limiting, stale and retried saves, logout, restarts and changing the passcode.
 
-Large-card tests exercise the first and last pages of a 20-match card (3,486,784,401 routes), off-page highlights, overlay paging and return totals. Other tests cover permutation counting, listing, pagination, pair-limit marking, templates, exchanges, fractional odds, stake returns, unused-outcome lists, permutation routes, overlay match merging, and saving/loading a day.
+Large-card tests exercise the first and last pages of a 20-match card (3,486,784,401 routes), off-page highlights, overlay paging and return totals. Other tests cover counting, pair limits, templates, snapshots, exchanges, fractional odds, stake returns, unused outcomes, overlay match merging and migrating saved days.
 
 ## Project layout
 
@@ -135,9 +140,11 @@ Large-card tests exercise the first and last pages of a 20-match card (3,486,784
 - `js/overlay.js` — match merging, link counts and route navigation
 - `js/overlayDrawing.js` — drawing and selecting lines in complete overlays
 - `js/model.js` — match records and the sample day
-- `js/storage.js` — `localStorage` persistence
+- `js/storage.js` — saved state and old browser data migration
+- `js/session.js` — login, autosave, retries and logout
 - `js/dates.js` — local wagering-day helpers
-- `server.js` — tiny static file server
+- `api.php` — PHP login and planner storage
+- `server.js` — Node file server with the same login and save API
 - `scripts/set-version.mjs` — writes the release `?v=` token into `index.html` and `js/*.js`
 - `.htaccess` — asks the static host to revalidate HTML, JS, and CSS
 - `tests/` — Node test runner

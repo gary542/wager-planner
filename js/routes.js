@@ -5,7 +5,7 @@ import {
   permutationAt,
   permutationCount,
   permutationIndex,
-} from "./permutations.js?v=fr3";
+} from "./permutations.js?v=fr4";
 
 export { permutationAt, permutationIndex };
 

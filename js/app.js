@@ -1,5 +1,5 @@
-import { formatWageringDay, toIsoDate } from "./dates.js?v=fr3";
-import { createMatch, createSampleDay, validateMatchInput } from "./model.js?v=fr3";
+import { formatWageringDay, toIsoDate } from "./dates.js?v=fr4";
+import { createMatch, createSampleDay, validateMatchInput } from "./model.js?v=fr4";
 import {
   DEFAULT_PAGE_SIZE,
   OUTCOME_LABELS,
@@ -9,14 +9,15 @@ import {
   pageBounds,
   permutationCount,
   permutationExplanation,
-} from "./permutations.js?v=fr3";
+} from "./permutations.js?v=fr4";
 import {
   PAIR_REPEAT_LIMIT,
   analysePairLimits,
   outcomeKey,
   permutationRowMarks,
-} from "./pairLimits.js?v=fr3";
-import { loadState, saveState, setDay } from "./storage.js?v=fr3";
+} from "./pairLimits.js?v=fr4";
+import { openPlanner } from "./session.js?v=fr4";
+import { setDay } from "./storage.js?v=fr4";
 import {
   addMatchToTemplate,
   addUnusedMatch,
@@ -31,15 +32,15 @@ import {
   updateMatchDetails,
   updateMatchOdds,
   updateTemplateStake,
-} from "./templates.js?v=fr3";
+} from "./templates.js?v=fr4";
 import {
   displayOdds,
   formatAccaMoney,
   formatPounds,
   parseOdds,
   templateReturns,
-} from "./odds.js?v=fr3";
-import { unusedOutcomesForTemplate } from "./unusedOutcomes.js?v=fr3";
+} from "./odds.js?v=fr4";
+import { unusedOutcomesForTemplate } from "./unusedOutcomes.js?v=fr4";
 import {
   assignSegmentSlots,
   distanceToSegment,
@@ -51,7 +52,7 @@ import {
   routeColour,
   routeView,
   slotPosition,
-} from "./routes.js?v=fr3";
+} from "./routes.js?v=fr4";
 import {
   linkRouteIndex,
   matchMembershipLabel,
@@ -61,11 +62,12 @@ import {
   overlayPlan,
   resolveOverlayHighlight,
   templateLineStyleName,
-} from "./overlay.js?v=fr3";
-import { drawOverlay, layerColour } from "./overlayDrawing.js?v=fr3";
+} from "./overlay.js?v=fr4";
+import { drawOverlay, layerColour } from "./overlayDrawing.js?v=fr4";
 
-const storage = window.localStorage;
-const state = loadState(storage);
+history.scrollRestoration = "manual";
+const session = await openPlanner();
+const { state } = session;
 const sideBySide = window.matchMedia("(min-width: 980px)");
 // Observe the stacks, not the viewport. The first notification comes after
 // layout, and only new or resized stacks need their canvas redrawn.
@@ -112,14 +114,14 @@ const els = {
 };
 
 function currentDay() {
-  // loadState and setDay already migrate days. Keep a new day's template
+  // restoreState and setDay already migrate days. Keep a new day's template
   // ID stable between the initial render and the first edit, too.
   state.days[state.selectedDate] ??= emptyTemplatesDay();
   return state.days[state.selectedDate];
 }
 
 function persist() {
-  saveState(storage, state);
+  session.changed();
 }
 
 function updateDay(day) {
@@ -365,13 +367,8 @@ function renderUnused(day) {
 function saveSnapshot(templateId) {
   const next = snapshotTemplate(currentDay(), templateId);
   const snapshot = next.snapshots.at(-1);
-  try {
-    saveState(storage, { ...state, days: { ...state.days, [state.selectedDate]: next } });
-  } catch {
-    window.alert("Could not save the snapshot. Check that this browser allows storage and has space available.");
-    return;
-  }
   state.days[state.selectedDate] = next;
+  persist();
   if (overlayUi.checkedIds) {
     overlayUi.checkedIds = [...new Set([...overlayUi.checkedIds, templateId, snapshot.id])];
   }
@@ -460,7 +457,6 @@ function renderTemplatePanel(day, template, analysis) {
   const panel = document.createElement("section");
   panel.className = "panel template-panel";
   panel.dataset.templateId = template.id;
-  panel.hidden = template.id !== day.activeTemplateId;
   panel.setAttribute("aria-label", template.name);
 
   const head = document.createElement("div");
@@ -1478,7 +1474,7 @@ function renderSticky(count, secondary) {
   els.stickyPairs.textContent = formatCount(secondary);
 }
 
-function startEdit(match) {
+function startEdit(match, focus = true) {
   editingId = match.id;
   els.matchId.value = match.id;
   els.kickoff.value = match.kickoff;
@@ -1490,7 +1486,7 @@ function startEdit(match) {
   els.formCancel.hidden = false;
   els.destinationField.hidden = true;
   els.formError.hidden = true;
-  els.kickoff.focus();
+  if (focus) els.kickoff.focus();
 }
 
 function resetForm() {
@@ -1586,10 +1582,45 @@ els.clearDay.addEventListener("click", () => {
   updateDay(emptyTemplatesDay());
 });
 
-if (!state.selectedDate) {
-  state.selectedDate = toIsoDate();
+function currentPosition() {
+  return {
+    lists: [...listState],
+    overlay: { ...overlayUi, mutedIds: [...overlayUi.mutedIds] },
+    scrollY: window.scrollY,
+    form: {
+      editingId,
+      kickoff: els.kickoff.value,
+      home: els.home.value,
+      away: els.away.value,
+      league: els.league.value,
+      destination: els.destination.value,
+    },
+  };
+}
+
+function resume(position) {
+  const day = currentDay();
+  for (const [id, ui] of position?.lists ?? []) {
+    if (day.templates.some((template) => template.id === id)) listState.set(id, ui);
+  }
+  if (position?.overlay) {
+    Object.assign(overlayUi, position.overlay, { mutedIds: new Set(position.overlay.mutedIds) });
+  }
+  render();
+  const draft = position?.form;
+  if (!draft) return;
+  if (draft.editingId) {
+    const matches = [...day.unusedMatches, ...day.templates.flatMap((template) => template.matches)];
+    const match = matches.find((item) => item.id === draft.editingId);
+    if (!match) return;
+    startEdit(match, false);
+  }
+  for (const key of ["kickoff", "home", "away", "league"]) els[key].value = draft[key] ?? "";
+  if ([...els.destination.options].some((option) => option.value === draft.destination)) {
+    els.destination.value = draft.destination;
+  }
 }
 
 sideBySide.addEventListener("change", render);
-
-render();
+resume(session.position);
+session.start(currentPosition);

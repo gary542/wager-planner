@@ -1,4 +1,4 @@
-import { enabledOutcomes, permutationCount } from "./permutations.js?v=fr3";
+import { enabledOutcomes, permutationCount } from "./permutations.js?v=fr4";
 
 /** A pair is marked when it appears in more than this many permutations. Exactly this many is allowed. */
 export const PAIR_REPEAT_LIMIT = 3;

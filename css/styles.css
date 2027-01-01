@@ -853,10 +853,6 @@ h3 {
   gap: 0.85rem;
 }
 
-.template-panel[hidden] {
-  display: none;
-}
-
 .exchange-panel {
   margin-top: 0.85rem;
   padding-top: 0.85rem;
@@ -931,9 +927,6 @@ h3 {
     align-items: start;
   }
 
-  .template-panels.is-side-by-side .template-panel[hidden] {
-    display: block;
-  }
 }
 
 .snapshot-controls,
@@ -1050,4 +1043,128 @@ h3 {
 
 .overlay-detail:empty {
   display: none;
+}
+
+[hidden] {
+  display: none !important;
+}
+
+body:has(#planner[hidden]) {
+  padding-bottom: 0;
+}
+
+#gate {
+  display: grid;
+  place-items: center;
+  min-height: 100vh;
+  min-height: 100svh;
+  padding: 1.25rem;
+}
+
+.access-card {
+  width: min(100%, 25rem);
+  padding: clamp(1.25rem, 5vw, 2.25rem);
+  background: var(--card);
+  color: var(--ink);
+  border: 1px solid var(--line);
+  border-radius: 1.2rem;
+  box-shadow: 0 14px 45px rgba(35, 49, 36, .08);
+}
+
+.access-card::backdrop {
+  background: rgba(20, 35, 25, .47);
+}
+
+.access-mark {
+  display: grid;
+  place-items: center;
+  width: 3.6rem;
+  height: 3.6rem;
+  border-radius: 14px;
+  background: var(--pitch);
+  color: white;
+  font-weight: 850;
+  margin-bottom: 1.2rem;
+}
+
+.access-card .hint {
+  margin: .35rem 0 1.5rem;
+}
+
+.access-card label {
+  display: block;
+  margin: .85rem 0 .4rem;
+  font-size: .92rem;
+  font-weight: 650;
+}
+
+.access-card .pin {
+  width: 100%;
+  padding: .8rem 0 .8rem .55em;
+  letter-spacing: .55em;
+  text-align: center;
+  font-size: 1.45rem;
+  border: 1px solid #938e83;
+  border-radius: 10px;
+}
+
+.pin:focus {
+  outline: 3px solid #b3dac6;
+  border-color: var(--pitch);
+}
+
+.access-card .btn-primary,
+.access-card .form-actions {
+  margin-top: 1.15rem;
+}
+
+.access-card .form-actions .btn {
+  margin-top: 0;
+}
+
+#login-submit {
+  width: 100%;
+}
+
+.session-bar {
+  position: sticky;
+  top: 0;
+  z-index: 10;
+  background: var(--card);
+  border-bottom: 1px solid var(--line);
+}
+
+.session-row {
+  margin-inline: auto;
+  width: min(1120px, calc(100% - 1.5rem));
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: .3rem;
+  padding: .45rem 0;
+  font-size: .88rem;
+}
+
+.session-row .btn {
+  padding: .4rem .6rem;
+  min-height: 40px;
+}
+
+#save-status {
+  margin-right: auto;
+  color: var(--pitch-dark);
+  font-weight: 700;
+}
+
+#save-warning,
+#save-status.has-error {
+  color: var(--danger);
+}
+
+#save-message {
+  flex: 1 1 16rem;
+}
+
+main :is(input, button, select, [id]) {
+  scroll-margin-top: 5rem;
 }

@@ -1,6 +1,6 @@
-import { sortMatches } from "./model.js?v=fr3";
-import { DEFAULT_PAGE_SIZE, enabledOutcomes, permutationCount } from "./permutations.js?v=fr3";
-import { groupSlots, permutationIndex, routeColour, routeIsValid, slotPosition } from "./routes.js?v=fr3";
+import { sortMatches } from "./model.js?v=fr4";
+import { DEFAULT_PAGE_SIZE, enabledOutcomes, permutationCount } from "./permutations.js?v=fr4";
+import { groupSlots, permutationIndex, routeColour, routeIsValid, slotPosition } from "./routes.js?v=fr4";
 
 /**
  * Union of the matches in the chosen templates, in kick-off order.
