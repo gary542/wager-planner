@@ -1,6 +1,6 @@
-import { sortMatches } from "./model.js";
-import { permutationCount } from "./permutations.js";
-import { permutationIndex, routeColour, routeIsValid, spreadSlots } from "./routes.js";
+import { sortMatches } from "./model.js?v=fr1";
+import { permutationCount } from "./permutations.js?v=fr1";
+import { permutationIndex, routeColour, routeIsValid, spreadSlots } from "./routes.js?v=fr1";
 
 /**
  * Union of the matches in the chosen templates, in kick-off order.

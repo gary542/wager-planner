@@ -1,6 +1,6 @@
-import { toIsoDate, isIsoDate } from "./dates.js";
-import { createSampleDay, createSampleUnusedMatches } from "./model.js";
-import { emptyTemplatesDay, migrateDay } from "./templates.js";
+import { toIsoDate, isIsoDate } from "./dates.js?v=fr1";
+import { createSampleDay, createSampleUnusedMatches } from "./model.js?v=fr1";
+import { emptyTemplatesDay, migrateDay } from "./templates.js?v=fr1";
 
 export const STORAGE_KEY = "gary-wager-planner:v1";
 export const STORAGE_VERSION = 3;

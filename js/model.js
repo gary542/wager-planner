@@ -1,5 +1,5 @@
-import { OUTCOMES } from "./permutations.js";
-import { normaliseOdds } from "./odds.js";
+import { OUTCOMES } from "./permutations.js?v=fr1";
+import { normaliseOdds } from "./odds.js?v=fr1";
 
 export function createId() {
   if (globalThis.crypto?.randomUUID) {

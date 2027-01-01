@@ -87,6 +87,17 @@ npm start
 
 Open [http://localhost:3000](http://localhost:3000).
 
+## Deploy
+
+The live static host can cache `js` and `css` for a week. Each release must use a fresh `?v=` token on `index.html` and on every relative import in `js/*.js`, or a browser can mix a new module with an old cached one.
+
+1. Change `TOKEN` in `scripts/set-version.mjs`.
+2. Run `npm run set-version`.
+3. Run `npm test`. The cache-version test fails if any asset or import is missing the current token, or uses a different one.
+4. Upload the site, including `.htaccess`. That file asks browsers to revalidate `.html`, `.js`, and `.css`.
+
+This release uses token `fr1`.
+
 ## Tests
 
 ```bash
@@ -109,6 +120,8 @@ Tests cover permutation counting, listing, pagination, pair-limit marking, templ
 - `js/storage.js` — `localStorage` persistence
 - `js/dates.js` — local wagering-day helpers
 - `server.js` — tiny static file server
+- `scripts/set-version.mjs` — writes the release `?v=` token into `index.html` and `js/*.js`
+- `.htaccess` — asks the static host to revalidate HTML, JS, and CSS
 - `tests/` — Node test runner
 
 ## Outcome labels

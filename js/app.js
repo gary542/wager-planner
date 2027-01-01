@@ -1,5 +1,5 @@
-import { formatWageringDay, toIsoDate } from "./dates.js";
-import { createMatch, createSampleDay, sortMatches, validateMatchInput } from "./model.js";
+import { formatWageringDay, toIsoDate } from "./dates.js?v=fr1";
+import { createMatch, createSampleDay, sortMatches, validateMatchInput } from "./model.js?v=fr1";
 import {
   DEFAULT_PAGE_SIZE,
   OUTCOME_LABELS,
@@ -8,14 +8,14 @@ import {
   iteratePermutations,
   permutationCount,
   permutationExplanation,
-} from "./permutations.js";
+} from "./permutations.js?v=fr1";
 import {
   PAIR_REPEAT_LIMIT,
   analysePairLimits,
   outcomeKey,
   permutationRowMarks,
-} from "./pairLimits.js";
-import { getDay, loadState, saveState, setDay } from "./storage.js";
+} from "./pairLimits.js?v=fr1";
+import { getDay, loadState, saveState, setDay } from "./storage.js?v=fr1";
 import {
   addMatchToTemplate,
   addUnusedMatch,
@@ -30,7 +30,7 @@ import {
   updateMatchOdds,
   updateTemplateMatches,
   updateTemplateStake,
-} from "./templates.js";
+} from "./templates.js?v=fr1";
 import {
   displayOdds,
   formatAddedReturn,
@@ -42,8 +42,8 @@ import {
   permutationOddsTotal,
   permutationReturns,
   storedOddsValue,
-} from "./odds.js";
-import { unusedOutcomesForTemplate } from "./unusedOutcomes.js";
+} from "./odds.js?v=fr1";
+import { unusedOutcomesForTemplate } from "./unusedOutcomes.js?v=fr1";
 import {
   assignSegmentSlots,
   formatRouteCountLabel,
@@ -53,7 +53,7 @@ import {
   resolveHighlight,
   routeColour,
   spreadSlots,
-} from "./routes.js";
+} from "./routes.js?v=fr1";
 import {
   assignOverlaySegmentSlots,
   assignSkipLaneSlots,
@@ -67,7 +67,7 @@ import {
   templateLineDash,
   templateLineStyleName,
   templateRouteHops,
-} from "./overlay.js";
+} from "./overlay.js?v=fr1";
 
 const storage = window.localStorage;
 let state = loadState(storage);

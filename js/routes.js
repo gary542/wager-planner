@@ -1,4 +1,4 @@
-import { enabledOutcomes, iteratePermutations, permutationCount } from "./permutations.js";
+import { enabledOutcomes, iteratePermutations, permutationCount } from "./permutations.js?v=fr1";
 
 function samePicks(left, right) {
   if (!Array.isArray(left) || !Array.isArray(right) || left.length !== right.length) return false;

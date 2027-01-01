@@ -1,4 +1,4 @@
-import { OUTCOMES } from "./permutations.js";
+import { OUTCOMES } from "./permutations.js?v=fr1";
 
 export function defaultOdds() {
   return { W: "", D: "", L: "" };
