@@ -67,14 +67,22 @@ Later stages can add more of the paper layout. Matches, outcome toggles, permuta
 - If the highlighted permutation disappears after a toggle, the highlight clears. When the count is 0, no routes are drawn.
 - The highlight stays in the page. It is not added to the saved day.
 
-## Overlay
+## Snapshots and Overlay
 
-- The Overlay tab sits beside the template tabs. Tick two or more templates to lay them on one read-only W/D/L stack.
-- The stack shows the union of those templates' matches in kick-off order. Each match says which templates include it, and each W/D/L box carries badges for the templates where that outcome is on. A match that is only in one template is marked as that template only.
-- The list shows route 1 from each unmuted template, then route 2 from each, and so on. The same 250-route drawing limit applies to the combined view.
-- All templates use the same box-to-box style. Each route keeps the colour it has in its own template view. Line style shows the template: Template 1 solid, Template 2 dashed, Template 3 dotted, and so on, as the legend explains. If a template does not include a match, its routes skip that match in the side gap and do not cross that match's W/D/L boxes.
-- Tap a route to highlight it and see its template, outcomes, Total odds, and both returns. Each overlay route line uses that template's own stake. Tap a legend entry to mute or restore that template's lines. Outcome changes still happen in each template's own view.
-- Overlay choices stay in the page. They are not added to the saved day.
+1. Use **Save snapshot** on any template before changing it. The snapshot keeps that day’s fixtures, W/D/L choices, odds and stake. You can keep several versions of the same template.
+2. Edit the live template or exchange a match to create another one. Open **Overlay** and tick any combination of saved snapshots and live templates. **Show all layers** restores them all.
+3. The diagram includes every combination from the visible layers, even while you page through the text list. A route in two layers counts once in each. Tap a legend entry to mute or restore that layer.
+4. Use **Show route** with a layer and a route number to highlight a specific combination and see its returns. The text list alternates layers, 50 entries per page.
+
+Snapshots are stored in this browser with their wagering day. A snapshot stores the choices needed to reproduce all routes. Editing or removing a live match leaves the snapshot unchanged. Delete a snapshot from Overlay. Clearing a day or replacing it with sample data also removes that day’s snapshots.
+
+The diagram draws snapshots first and live templates on top. Each layer gets a separate part of each W/D/L box and its own line style. S1, S2 and so on mark snapshots. T1, T2 and so on mark live templates. Different saved prices on a shared match appear beside their layer labels. A rescheduled match has separate rows at the old and new kick-off times.
+
+### Drawing large overlays
+
+- **Individual routes** draws every route in short batches. The progress message shows how many are complete. You can select a route, change layers or switch to grouped lines during drawing.
+- **Group shared lines** combines routes that connect the same two outcomes in one layer. Tap a line to see exactly how many combinations use it. **Next on line** and **Previous on line** step through those combinations.
+- Overlays with more than 100,000 box-to-box segments start grouped. Choose **Draw every route individually** to draw the full set. With millions of routes this can take a long time. Grouping is immediate because it counts all paths through each connection directly.
 
 No ads, no analytics, no paid odds or fixtures APIs.
 
@@ -105,7 +113,7 @@ The live static host can cache `js` and `css` for a week. Each release must use 
 3. Run `npm test`. The cache-version test fails if any asset or import is missing the current token, or uses a different one.
 4. Upload the site, including `.htaccess`. That file asks browsers to revalidate `.html`, `.js`, and `.css`.
 
-This release uses token `fr2`.
+This release uses token `fr3`.
 
 ## Tests
 
@@ -124,7 +132,8 @@ Large-card tests exercise the first and last pages of a 20-match card (3,486,784
 - `js/odds.js` — odds parsing, fractional display, stake returns, and permutation totals
 - `js/unusedOutcomes.js` — per-template unused-outcome lists
 - `js/routes.js` — mapping a permutation onto its W/D/L route
-- `js/overlay.js` — merging chosen templates and skipping matches a template does not include
+- `js/overlay.js` — match merging, link counts and route navigation
+- `js/overlayDrawing.js` — drawing and selecting lines in complete overlays
 - `js/model.js` — match records and the sample day
 - `js/storage.js` — `localStorage` persistence
 - `js/dates.js` — local wagering-day helpers

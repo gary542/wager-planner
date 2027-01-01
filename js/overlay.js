@@ -1,6 +1,6 @@
-import { sortMatches } from "./model.js?v=fr2";
-import { permutationCount } from "./permutations.js?v=fr2";
-import { groupSlots, permutationIndex, routeColour, routeIsValid, slotPosition } from "./routes.js?v=fr2";
+import { sortMatches } from "./model.js?v=fr3";
+import { DEFAULT_PAGE_SIZE, enabledOutcomes, permutationCount } from "./permutations.js?v=fr3";
+import { groupSlots, permutationIndex, routeColour, routeIsValid, slotPosition } from "./routes.js?v=fr3";
 
 /**
  * Union of the matches in the chosen templates, in kick-off order.
@@ -24,6 +24,9 @@ export function mergeOverlayMatches(templates) {
       current.memberships.push({
         templateId: template.id,
         templateName: template.name,
+        badge: template.badge,
+        colour: template.colour,
+        odds: match.odds,
         outcomes: { ...(match.outcomes ?? {}) },
       });
       merged.set(match.id, current);
@@ -34,10 +37,10 @@ export function mergeOverlayMatches(templates) {
 }
 
 export function matchMembershipLabel(match, chosenCount) {
-  const names = (match?.memberships ?? []).map((item) => item.templateName);
+  const names = (match?.memberships ?? []).map((item) => item.badge || item.templateName);
   if (names.length === 0) return "Not in the chosen templates";
   if (chosenCount > 1 && names.length === 1) return `${names[0]} only`;
-  if (names.length === chosenCount) return `In ${names.join(" and ")}`;
+  if (names.length > 2) return `In ${names.join(", ")}`;
   return `In ${names.join(" and ")}`;
 }
 
@@ -234,4 +237,72 @@ export function resolveOverlayHighlight(templates, highlight) {
 
 export function overlayRouteCount(templates) {
   return (templates ?? []).reduce((sum, template) => sum + permutationCount(template.matches), 0);
+}
+
+/**
+ * Draw frozen cards first, with live templates on top. A renamed or rescheduled
+ * fixture needs its own row so the original route still follows kick-off order.
+ * Price changes alone share a row, with prices shown per layer.
+ */
+export function overlayLayers(day) {
+  return [...(day.snapshots ?? []), ...day.templates].map((layer, styleIndex) => ({
+    ...layer,
+    styleIndex,
+    badge: layer.number ? `S${layer.number}` : layer.name.replace("Template ", "T"),
+    matches: layer.matches.map((match) => ({
+      ...match,
+      id: JSON.stringify([match.id, match.kickoff, match.home, match.away, match.league]),
+    })),
+  }));
+}
+
+/**
+ * Every route crosses exactly one link at each step. Fixing two neighbouring
+ * picks leaves all other choices free. The remaining digits determine the
+ * line's position within that link, in the same order as iteratePermutations.
+ */
+export function overlayPlan(template) {
+  const total = permutationCount(template.matches);
+  const steps = [];
+  if (total > 0) {
+    const choices = template.matches.map(enabledOutcomes);
+    let stride = 1;
+    for (let i = choices.length - 2; i >= 0; i -= 1) {
+      const links = [];
+      const radix = choices[i].length * choices[i + 1].length;
+      for (const from of choices[i]) {
+        for (const to of choices[i + 1]) {
+          links.push({
+            fromMatchId: template.matches[i].id,
+            toMatchId: template.matches[i + 1].id,
+            from, to, stride, radix, digit: links.length, count: total / radix,
+          });
+        }
+      }
+      steps.push(links);
+      stride *= choices[i + 1].length;
+    }
+    steps.reverse();
+  }
+  return { template, total, steps };
+}
+
+export function linkSlot(link, index) {
+  return Math.floor(index / (link.radix * link.stride)) * link.stride + index % link.stride;
+}
+
+export function linkRouteIndex(link, slot) {
+  return (Math.floor(slot / link.stride) * link.radix + link.digit) * link.stride + slot % link.stride;
+}
+
+/** The list alternates layers at each route number, skipping exhausted ones. */
+export function overlayPageForRoute(plans, id, index) {
+  let offset = 0;
+  let before = true;
+  for (const plan of plans) {
+    offset += Math.min(plan.total, index);
+    if (plan.template.id === id) before = false;
+    if (before && plan.total > index) offset += 1;
+  }
+  return Math.floor(offset / DEFAULT_PAGE_SIZE) + 1;
 }

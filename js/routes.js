@@ -5,7 +5,7 @@ import {
   permutationAt,
   permutationCount,
   permutationIndex,
-} from "./permutations.js?v=fr2";
+} from "./permutations.js?v=fr3";
 
 export { permutationAt, permutationIndex };
 
@@ -213,4 +213,13 @@ export function formatRouteText(matches, picks) {
   const steps = routeSteps(matches, picks);
   if (steps.length === 0) return "No route to show.";
   return steps.map((step) => `${step.home} v ${step.away} ${step.outcome}`).join(" → ");
+}
+
+export function distanceToSegment(px, py, ax, ay, bx, by) {
+  const dx = bx - ax;
+  const dy = by - ay;
+  const length = dx * dx + dy * dy;
+  if (length === 0) return Math.hypot(px - ax, py - ay);
+  const t = Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / length));
+  return Math.hypot(px - (ax + t * dx), py - (ay + t * dy));
 }

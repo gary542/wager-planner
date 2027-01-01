@@ -1,7 +1,7 @@
-import { createId, createMatch, defaultOutcomes, sortMatches } from "./model.js?v=fr2";
-import { normaliseOdds, storedOddsValue } from "./odds.js?v=fr2";
-import { OUTCOMES } from "./permutations.js?v=fr2";
-import { analysePairLimits } from "./pairLimits.js?v=fr2";
+import { createId, createMatch, defaultOutcomes, sortMatches } from "./model.js?v=fr3";
+import { normaliseOdds, storedOddsValue } from "./odds.js?v=fr3";
+import { OUTCOMES } from "./permutations.js?v=fr3";
+import { analysePairLimits } from "./pairLimits.js?v=fr3";
 
 export function templateName(index) {
   return `Template ${index + 1}`;
@@ -154,6 +154,8 @@ export function normaliseTemplatesDay(day) {
 
   return {
     isSample: Boolean(synced.isSample),
+    // Frozen prices and fixtures must never enter the live match catalogue.
+    snapshots: Array.isArray(day.snapshots) ? day.snapshots : [],
     unusedMatches,
     templates,
     activeTemplateId,
@@ -301,4 +303,20 @@ export function matchInOverLimitPairs(template, matchId, analysis = analysePairL
   const index = template.matches.findIndex((match) => match.id === matchId);
   if (index < 0) return false;
   return ["W", "D", "L"].some((outcome) => analysis.markedKeys.has(`${index}:${outcome}`));
+}
+
+/** Freeze the input data, not the potentially enormous list of routes. */
+export function snapshotTemplate(day, templateId) {
+  const source = day.templates.find((template) => template.id === templateId);
+  if (!source?.matches.length) throw new Error("Choose a template with matches to save.");
+  const snapshots = day.snapshots ?? [];
+  const number = (snapshots.at(-1)?.number ?? 0) + 1;
+  const snapshot = {
+    id: createId(),
+    number,
+    name: `Snapshot ${number} (${source.name})`,
+    stake: source.stake,
+    matches: source.matches.map((match) => createMatch(match)),
+  };
+  return { ...day, snapshots: [...snapshots, snapshot] };
 }

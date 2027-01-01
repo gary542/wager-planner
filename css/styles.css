@@ -935,3 +935,119 @@ h3 {
     display: block;
   }
 }
+
+.snapshot-controls,
+.overlay-layer,
+.overlay-jump {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.55rem;
+  align-items: center;
+}
+
+.snapshot-controls,
+.overlay-jump {
+  margin: 0.75rem 0;
+}
+
+.snapshot-controls .hint {
+  flex: 1 1 14rem;
+  font-size: 0.9rem;
+}
+
+.overlay-layer:has(.btn-ghost) {
+  flex-wrap: nowrap;
+  justify-content: space-between;
+  gap: 0;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: white;
+}
+
+.overlay-layer:has(.btn-ghost) .overlay-check {
+  padding-inline: 0.55rem;
+  border: 0;
+}
+
+.overlay-layer .btn-ghost {
+  padding-inline: 0.55rem;
+  color: var(--danger);
+  font-size: 0.9rem;
+}
+
+.overlay-check input {
+  width: 1.15rem;
+  height: 1.15rem;
+  accent-color: var(--pitch);
+}
+
+.overlay-legend-item {
+  text-align: left;
+}
+
+.overlay-legend-line {
+  flex: 0 0 1.8rem;
+}
+
+.overlay-jump select,
+.overlay-jump input {
+  min-height: var(--tap);
+  min-width: 0;
+  max-width: 100%;
+  padding: 0.45rem 0.65rem;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: white;
+  font: inherit;
+}
+
+.overlay-jump input {
+  width: 10rem;
+}
+
+.overlay-count {
+  display: block;
+  font-size: 1.15rem;
+  color: var(--pitch-dark);
+}
+
+.overlay-detail:not(:empty) {
+  margin-top: 0.75rem;
+  padding-top: 0.75rem;
+  border-top: 1px solid var(--line);
+}
+
+.overlay-detail .acca-money {
+  margin: 0.5rem 0;
+}
+
+.overlay-panel .odds-readout,
+.overlay-panel .overlay-membership {
+  overflow-wrap: anywhere;
+}
+
+.overlay-panel .overlay-outcome {
+  height: auto;
+  min-height: 4rem;
+}
+
+.overlay-badges {
+  max-width: 100%;
+}
+
+.overlay-controls {
+  gap: 0.75rem;
+}
+
+.overlay-controls .overlay-status,
+.overlay-controls .overlay-jump {
+  margin: 0;
+}
+
+.overlay-controls > .btn {
+  justify-self: start;
+}
+
+.overlay-detail:empty {
+  display: none;
+}

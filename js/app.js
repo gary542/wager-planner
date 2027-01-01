@@ -1,5 +1,5 @@
-import { formatWageringDay, toIsoDate } from "./dates.js?v=fr2";
-import { createMatch, createSampleDay, validateMatchInput } from "./model.js?v=fr2";
+import { formatWageringDay, toIsoDate } from "./dates.js?v=fr3";
+import { createMatch, createSampleDay, validateMatchInput } from "./model.js?v=fr3";
 import {
   DEFAULT_PAGE_SIZE,
   OUTCOME_LABELS,
@@ -9,14 +9,14 @@ import {
   pageBounds,
   permutationCount,
   permutationExplanation,
-} from "./permutations.js?v=fr2";
+} from "./permutations.js?v=fr3";
 import {
   PAIR_REPEAT_LIMIT,
   analysePairLimits,
   outcomeKey,
   permutationRowMarks,
-} from "./pairLimits.js?v=fr2";
-import { loadState, saveState, setDay } from "./storage.js?v=fr2";
+} from "./pairLimits.js?v=fr3";
+import { loadState, saveState, setDay } from "./storage.js?v=fr3";
 import {
   addMatchToTemplate,
   addUnusedMatch,
@@ -25,22 +25,24 @@ import {
   getTemplate,
   matchInOverLimitPairs,
   removeMatchFromDay,
+  snapshotTemplate,
   toggleTemplateOutcome,
   unusedMatchesForDay,
   updateMatchDetails,
   updateMatchOdds,
   updateTemplateStake,
-} from "./templates.js?v=fr2";
+} from "./templates.js?v=fr3";
 import {
   displayOdds,
   formatAccaMoney,
   formatPounds,
   parseOdds,
   templateReturns,
-} from "./odds.js?v=fr2";
-import { unusedOutcomesForTemplate } from "./unusedOutcomes.js?v=fr2";
+} from "./odds.js?v=fr3";
+import { unusedOutcomesForTemplate } from "./unusedOutcomes.js?v=fr3";
 import {
   assignSegmentSlots,
+  distanceToSegment,
   formatRouteCountLabel,
   formatRouteLabel,
   formatRouteText,
@@ -49,20 +51,18 @@ import {
   routeColour,
   routeView,
   slotPosition,
-} from "./routes.js?v=fr2";
+} from "./routes.js?v=fr3";
 import {
-  assignOverlaySegmentSlots,
-  assignSkipLaneSlots,
+  linkRouteIndex,
   matchMembershipLabel,
   mergeOverlayMatches,
-  overlayHopPoints,
-  overlayRouteColour,
+  overlayLayers,
+  overlayPageForRoute,
+  overlayPlan,
   resolveOverlayHighlight,
-  skippedOverlayMatchIds,
-  templateLineDash,
   templateLineStyleName,
-  templateRouteHops,
-} from "./overlay.js?v=fr2";
+} from "./overlay.js?v=fr3";
+import { drawOverlay, layerColour } from "./overlayDrawing.js?v=fr3";
 
 const storage = window.localStorage;
 const state = loadState(storage);
@@ -78,6 +78,7 @@ const listState = new Map();
 const overlayUi = {
   open: false,
   checkedIds: null,
+  grouped: null,
   mutedIds: new Set(),
   highlight: null,
   routePage: 1,
@@ -298,9 +299,9 @@ function render() {
   renderDestinationOptions(day);
   renderUnused(day);
   const active = getTemplate(day, day.activeTemplateId);
-  const analysis = analysePairLimits(active.matches);
+  const analysis = overlayUi.open ? null : analysePairLimits(active.matches);
   renderTemplates(day, analysis);
-  renderSticky(active, analysis);
+  if (analysis) renderSticky(permutationCount(active.matches), analysis.pairCount);
 }
 
 function renderDestinationOptions(day) {
@@ -361,9 +362,57 @@ function renderUnused(day) {
   }
 }
 
-function checkedOverlayTemplates(day) {
-  const ids = overlayUi.checkedIds ?? day.templates.map((template) => template.id);
-  return day.templates.filter((template) => ids.includes(template.id));
+function saveSnapshot(templateId) {
+  const next = snapshotTemplate(currentDay(), templateId);
+  const snapshot = next.snapshots.at(-1);
+  try {
+    saveState(storage, { ...state, days: { ...state.days, [state.selectedDate]: next } });
+  } catch {
+    window.alert("Could not save the snapshot. Check that this browser allows storage and has space available.");
+    return;
+  }
+  state.days[state.selectedDate] = next;
+  if (overlayUi.checkedIds) {
+    overlayUi.checkedIds = [...new Set([...overlayUi.checkedIds, templateId, snapshot.id])];
+  }
+  overlayUi.mutedIds.delete(templateId);
+  overlayUi.routePage = 1;
+  overlayUi.grouped = null;
+  render();
+}
+
+function snapshotControls(day, template) {
+  const controls = document.createElement("div");
+  controls.className = "snapshot-controls";
+  const save = document.createElement("button");
+  save.type = "button";
+  save.className = "btn btn-secondary";
+  save.textContent = "Save snapshot";
+  save.disabled = !template.matches.length;
+  save.addEventListener("click", () => saveSnapshot(template.id));
+  const note = document.createElement("span");
+  note.className = "hint";
+  note.setAttribute("role", "status");
+  const latest = day.snapshots?.at(-1);
+  note.textContent = latest
+    ? `${latest.name} saved. Compare snapshots and live templates in Overlay.`
+    : "Keep a copy of the matches, choices, odds and stake before editing.";
+  controls.append(save, note);
+  if (latest) {
+    const compare = document.createElement("button");
+    compare.type = "button";
+    compare.className = "btn btn-primary";
+    compare.textContent = "View overlay";
+    compare.addEventListener("click", openOverlay);
+    controls.append(compare);
+  }
+  return controls;
+}
+
+function openOverlay() {
+  overlayUi.open = true;
+  overlayUi.grouped = null;
+  render();
 }
 
 function renderTemplates(day, activeAnalysis) {
@@ -397,10 +446,7 @@ function renderTemplates(day, activeAnalysis) {
   overlayTab.setAttribute("role", "tab");
   overlayTab.setAttribute("aria-selected", overlayUi.open ? "true" : "false");
   overlayTab.textContent = "Overlay";
-  overlayTab.addEventListener("click", () => {
-    overlayUi.open = true;
-    render();
-  });
+  overlayTab.addEventListener("click", openOverlay);
   els.templateTabs.append(overlayTab);
 
   if (overlayUi.open) els.templatePanels.append(renderOverlayPanel(day));
@@ -447,6 +493,7 @@ function renderTemplatePanel(day, template, analysis) {
 
   panel.append(
     head,
+    snapshotControls(day, template),
     renderStakePanel(template),
     renderRouteControls(template, route, view),
     list,
@@ -544,8 +591,7 @@ function drawingNote(view) {
   return note;
 }
 
-function renderRouteList(view, highlight, ui) {
-  const overlay = ui === overlayUi;
+function renderRouteList(view, highlight, ui, overlay) {
   const wrap = document.createElement("div");
   wrap.className = "route-list-block";
   const heading = document.createElement("h3");
@@ -578,7 +624,7 @@ function renderRouteList(view, highlight, ui) {
     text.textContent = formatRouteText(template.matches, picks);
     button.append(title, text, accaMoneyBlock(template.matches, picks, template.stake));
     button.addEventListener("click", () => {
-      if (overlay) toggleOverlayRoute(template.id, picks);
+      if (overlay) overlay.select(template, index);
       else toggleRoute(template.id, index);
     });
     item.append(button);
@@ -587,7 +633,7 @@ function renderRouteList(view, highlight, ui) {
 
   wrap.append(list, renderPager(view, (number) => {
     ui.routePage = number;
-    if (overlay) render();
+    if (overlay) overlay.refreshList();
     else refreshTemplatePanel(highlight.templateId);
   }));
   return wrap;
@@ -989,8 +1035,7 @@ function observeStack(stack, draw) {
   stackObserver.observe(stack);
 }
 
-function prepareCanvas(stack) {
-  const canvas = stack.querySelector(".route-arrows");
+function prepareCanvas(stack, canvas = stack.querySelector(".route-arrows")) {
   const width = stack.clientWidth;
   const height = stack.clientHeight;
   if (!width || !height) return null;
@@ -1094,15 +1139,6 @@ function routeHops(segments, geometry) {
   });
 }
 
-function distanceToSegment(px, py, ax, ay, bx, by) {
-  const dx = bx - ax;
-  const dy = by - ay;
-  const length = dx * dx + dy * dy;
-  if (length === 0) return Math.hypot(px - ax, py - ay);
-  const t = Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / length));
-  return Math.hypot(px - (ax + t * dx), py - (ay + t * dy));
-}
-
 function nearestRouteIndex(stack, clientX, clientY) {
   const rect = stack.getBoundingClientRect();
   const x = clientX - rect.left;
@@ -1129,21 +1165,19 @@ function onRouteStackClick(event, templateId) {
   toggleRoute(templateId, routeIndex);
 }
 
-function overlayHighlight(day) {
-  const chosen = checkedOverlayTemplates(day);
-  const resolved = resolveOverlayHighlight(chosen, overlayUi.highlight);
-  overlayUi.highlight = resolved ? { templateId: resolved.templateId, picks: resolved.picks } : null;
-  return resolved;
+function overlayButton(text, action, style = "btn-secondary") {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = `btn ${style}`;
+  button.textContent = text;
+  button.addEventListener("click", action);
+  return button;
 }
 
-function toggleOverlayRoute(templateId, picks) {
-  const current = overlayUi.highlight;
-  const same =
-    current &&
-    current.templateId === templateId &&
-    current.picks.length === picks.length &&
-    current.picks.every((outcome, index) => outcome === picks[index]);
-  overlayUi.highlight = same ? null : { templateId, picks: [...picks] };
+function changeLayers() {
+  overlayUi.highlight = null;
+  overlayUi.routePage = 1;
+  overlayUi.grouped = null;
   render();
 }
 
@@ -1151,113 +1185,222 @@ function renderOverlayPanel(day) {
   const panel = document.createElement("section");
   panel.className = "panel template-panel overlay-panel";
   panel.setAttribute("aria-label", "Overlay");
-
   const head = document.createElement("div");
   head.className = "section-head";
   const heading = document.createElement("h2");
   heading.textContent = "Overlay";
   const hint = document.createElement("p");
   hint.className = "hint";
-  hint.textContent = "Read-only view of the chosen templates on one W/D/L stack. Change outcomes in each template's own view.";
-  head.append(heading, hint);
+  hint.textContent = "Select snapshots and live templates. Snapshots stay fixed when you edit a template. Tap a legend entry to mute its lines.";
+  head.append(heading, overlayButton("Show all layers", () => {
+    overlayUi.checkedIds = null;
+    overlayUi.mutedIds.clear();
+    changeLayers();
+  }));
 
+  const layers = overlayLayers(day);
+  const checked = layers.filter((layer) => !overlayUi.checkedIds || overlayUi.checkedIds.includes(layer.id));
+  const visible = checked.filter((layer) => !overlayUi.mutedIds.has(layer.id));
+  const plans = visible.map(overlayPlan);
   const chooser = document.createElement("div");
   chooser.className = "overlay-chooser";
-  const checked = checkedOverlayTemplates(day);
-  for (const template of day.templates) {
+  const legend = document.createElement("div");
+  legend.className = "overlay-legend";
+  for (const layer of layers) {
+    layer.colour = layerColour(layer);
+    const group = document.createElement("div");
+    group.className = "overlay-layer";
     const label = document.createElement("label");
     label.className = "overlay-check";
     const input = document.createElement("input");
     input.type = "checkbox";
-    input.checked = checked.some((item) => item.id === template.id);
+    input.checked = checked.includes(layer);
     input.addEventListener("change", () => {
-      const next = new Set(checkedOverlayTemplates(day).map((item) => item.id));
-      if (input.checked) next.add(template.id);
-      else next.delete(template.id);
-      overlayUi.checkedIds = [...next];
-      overlayUi.routePage = 1;
-      overlayUi.highlight = null;
-      render();
+      const ids = new Set(checked.map((item) => item.id));
+      if (input.checked) ids.add(layer.id);
+      else ids.delete(layer.id);
+      overlayUi.checkedIds = [...ids];
+      overlayUi.mutedIds.delete(layer.id);
+      changeLayers();
     });
-    label.append(input, document.createTextNode(template.name));
-    chooser.append(label);
-  }
-
-  const legend = document.createElement("div");
-  legend.className = "overlay-legend";
-  day.templates.forEach((template, templateIndex) => {
-    if (!checked.some((item) => item.id === template.id)) return;
-    const button = document.createElement("button");
-    button.type = "button";
-    button.className = overlayUi.mutedIds.has(template.id) ? "overlay-legend-item is-muted" : "overlay-legend-item";
-    button.setAttribute("aria-pressed", overlayUi.mutedIds.has(template.id) ? "false" : "true");
+    label.append(input, document.createTextNode(layer.name));
+    group.append(label);
+    if (layer.number) {
+      const remove = overlayButton("Delete", () => {
+        if (!window.confirm(`Delete ${layer.name}? The live template will stay unchanged.`)) return;
+        const snapshots = day.snapshots.filter((item) => item.id !== layer.id);
+        setDay(state, state.selectedDate, { ...day, snapshots });
+        persist();
+        overlayUi.mutedIds.delete(layer.id);
+        changeLayers();
+      }, "btn-ghost");
+      remove.setAttribute("aria-label", `Delete ${layer.name}`);
+      group.append(remove);
+    }
+    chooser.append(group);
+    if (!input.checked) continue;
+    const muted = overlayUi.mutedIds.has(layer.id);
+    const button = overlayButton("", () => {
+      if (muted) overlayUi.mutedIds.delete(layer.id);
+      else overlayUi.mutedIds.add(layer.id);
+      changeLayers();
+    });
+    button.className = muted ? "overlay-legend-item is-muted" : "overlay-legend-item";
+    button.setAttribute("aria-pressed", String(!muted));
     const sample = document.createElement("span");
     sample.className = "overlay-legend-line";
-    sample.style.borderTopStyle = legendLineStyle(templateIndex);
-    const text = document.createElement("span");
-    text.textContent = `${template.name} · ${templateLineStyleName(templateIndex)} lines · ${formatCount(permutationCount(template.matches))} routes`;
-    button.append(sample, text);
-    button.addEventListener("click", () => {
-      if (overlayUi.mutedIds.has(template.id)) overlayUi.mutedIds.delete(template.id);
-      else overlayUi.mutedIds.add(template.id);
-      if (overlayUi.highlight?.templateId === template.id) overlayUi.highlight = null;
-      overlayUi.routePage = 1;
-      render();
-    });
+    sample.style.borderTopStyle = legendLineStyle(layer.styleIndex);
+    sample.style.borderTopColor = layer.colour;
+    const count = permutationCount(layer.matches);
+    button.title = layer.name;
+    button.append(sample, document.createTextNode(`${layer.badge} · ${formatRouteCountLabel(count)}`));
     legend.append(button);
-  });
-  const legendNote = document.createElement("p");
-  legendNote.className = "hint overlay-legend-note";
-  legendNote.textContent = "Line style shows the template. Each route keeps the colour it has in its own template.";
-
-  const highlight = overlayHighlight(day);
-  const visible = checked.filter((template) => !overlayUi.mutedIds.has(template.id));
-  const view = routeView(visible, overlayUi.routePage, highlight);
-  overlayUi.routePage = view.page;
-  const summary = document.createElement("div");
-  summary.className = "route-controls";
-  const summaryText = document.createElement("p");
-  summaryText.className = "route-label";
-  summaryText.setAttribute("aria-live", "polite");
-  if (highlight) {
-    const template = getTemplate(day, highlight.templateId);
-    summaryText.textContent = `${highlight.templateName} · ${formatRouteLabel(highlight.index, highlight.total)}`;
-    const path = document.createElement("p");
-    path.className = "route-path";
-    path.textContent = formatRouteText(template.matches, highlight.picks);
-    const odds = accaMoneyBlock(template.matches, highlight.picks, template.stake);
-    odds.dataset.templateId = template.id;
-    summary.append(summaryText, path, odds);
-  } else {
-    summaryText.textContent =
-      checked.length < 2
-        ? "Choose two or more templates to overlay their routes."
-        : `${formatRouteCountLabel(view.total)}. Tap a route to highlight it.`;
-    summary.append(summaryText);
   }
 
-  if (view.paged) summary.append(drawingNote(view));
+  const total = plans.reduce((n, plan) => n + plan.total, 0);
+  const hops = plans.reduce((n, plan) => n + plan.steps.length * plan.total, 0);
+  renderSticky(total, visible.length);
+  // Choose a starting view by drawing cost. Both modes include every route.
+  const grouped = overlayUi.grouped ?? (hops > 100_000);
+  const controls = document.createElement("div");
+  controls.className = "route-controls overlay-controls";
+  const title = document.createElement("strong");
+  title.className = "overlay-count";
+  title.textContent = `${formatCount(total)} combinations across ${visible.length} visible ${visible.length === 1 ? "layer" : "layers"}`;
+  const status = document.createElement("p");
+  status.className = "hint overlay-status";
+  controls.append(title, status);
+  if (hops > 0) {
+    status.textContent = grouped
+      ? "All combinations are included. Tap a shared line to see its count and step through every route using it."
+      : "Drawing all combinations. Each route keeps its template colour.";
+    controls.append(overlayButton(grouped ? "Draw every route individually" : "Group shared lines", () => {
+      overlayUi.grouped = !grouped;
+      render();
+    }));
+  } else {
+    status.textContent = total ? "Single-match choices are shown below." : "Select a layer with at least one enabled combination.";
+  }
+
   const matches = mergeOverlayMatches(checked);
   const list = document.createElement("div");
   list.className = "match-list route-stack";
-  if (checked.length === 0 || matches.length === 0) {
-    const empty = document.createElement("p");
-    empty.className = "empty";
-    empty.textContent = "Choose at least one template to show its matches.";
-    list.append(empty);
-  } else {
-    for (const match of matches) {
-      list.append(renderOverlayMatchCard(match, checked));
+  for (const match of matches) list.append(renderOverlayMatchCard(match, checked));
+  const detail = document.createElement("div");
+  detail.className = "overlay-detail";
+  detail.setAttribute("aria-live", "polite");
+  let highlight = resolveOverlayHighlight(visible, overlayUi.highlight);
+  let routeList;
+  const refreshList = () => {
+    const view = routeView(visible, overlayUi.routePage, highlight);
+    overlayUi.routePage = view.page;
+    const next = renderRouteList(view, highlight, overlayUi, { select, refreshList });
+    if (routeList) routeList.replaceWith(next);
+    else panel.append(next);
+    routeList = next;
+  };
+  const clear = () => {
+    overlayUi.highlight = null;
+    highlight = null;
+    detail.replaceChildren();
+    list.highlightRoute?.(null);
+    refreshList();
+  };
+  const select = (layer, index, hit = null, toggle = true) => {
+    if (toggle && highlight?.templateId === layer.id && highlight.index === index) {
+      clear();
+      return;
     }
+    const picks = permutationAt(layer.matches, index);
+    if (!picks) return;
+    if (hit) overlayUi.routePage = overlayPageForRoute(plans, layer.id, index);
+    overlayUi.highlight = { templateId: layer.id, picks };
+    highlight = resolveOverlayHighlight(visible, overlayUi.highlight);
+    const label = document.createElement("p");
+    label.className = "route-label";
+    label.textContent = `${layer.name} · ${formatRouteLabel(index, highlight.total)}`;
+    const path = document.createElement("p");
+    path.className = "route-path";
+    path.textContent = formatRouteText(layer.matches, picks);
+    detail.replaceChildren(label, path, accaMoneyBlock(layer.matches, picks, layer.stake));
+    if (hit && grouped) {
+      const { link, slot } = hit;
+      const through = document.createElement("div");
+      through.className = "snapshot-controls";
+      through.append(document.createTextNode(`${link.from} → ${link.to} · Combination ${formatCount(slot + 1)} of ${formatCount(link.count)} on this line`));
+      for (const delta of [-1, 1]) {
+        const target = slot + delta;
+        const button = overlayButton(delta < 0 ? "Previous on line" : "Next on line", () => {
+          select(layer, linkRouteIndex(link, target), { link, slot: target }, false);
+        });
+        button.disabled = target < 0 || target >= link.count;
+        through.append(button);
+      }
+      detail.append(through);
+    }
+    detail.append(overlayButton("Clear highlight", clear));
+    list.highlightRoute?.(highlight);
+    refreshList();
+  };
+
+  if (hops > 1_000_000) {
+    const caution = document.createElement("small");
+    caution.className = "hint";
+    caution.textContent = "Drawing individual routes can take a long time. Group shared lines to stop drawing and keep all combinations visible.";
+    controls.append(caution);
+  }
+  if (total) {
+    const available = plans.filter((plan) => plan.total > 0);
+    const jump = document.createElement("form");
+    jump.className = "overlay-jump";
+    const source = document.createElement("select");
+    source.setAttribute("aria-label", "Route layer");
+    for (const { template } of available) source.add(new Option(template.name, template.id));
+    const input = document.createElement("input");
+    input.type = "number";
+    input.min = "1";
+    input.required = true;
+    input.placeholder = "Route number";
+    input.setAttribute("aria-label", "Route number");
+    const updateLimit = () => {
+      input.max = String(available[source.selectedIndex].total);
+    };
+    source.addEventListener("change", updateLimit);
+    updateLimit();
+    const go = document.createElement("button");
+    go.className = "btn btn-primary";
+    go.textContent = "Show route";
+    jump.append(source, input, go);
+    jump.addEventListener("submit", (event) => {
+      event.preventDefault();
+      const { template } = available[source.selectedIndex];
+      const index = input.valueAsNumber - 1;
+      overlayUi.routePage = overlayPageForRoute(plans, template.id, index);
+      select(template, index, null, false);
+    });
+    controls.append(jump);
+  }
+  controls.append(detail);
+  if (hops > 0) {
     const canvas = document.createElement("canvas");
     canvas.className = "route-arrows";
     canvas.setAttribute("aria-hidden", "true");
-    list.append(canvas);
-    list.addEventListener("click", onOverlayStackClick);
-    observeStack(list, () => drawOverlayRoutes(panel, day, matches, highlight, view.drawn));
+    const front = canvas.cloneNode();
+    front.classList.add("overlay-highlight");
+    list.append(canvas, front);
+    list.addEventListener("click", (event) => {
+      const rect = list.getBoundingClientRect();
+      const hit = list.pickLine?.(event.clientX - rect.left, event.clientY - rect.top);
+      if (hit) select(hit.template, hit.index, hit, !grouped);
+    });
+    observeStack(list, () => drawOverlay(
+      list, matches, plans, prepareCanvas(list, canvas), prepareCanvas(list, front), grouped, status, highlight,
+    ));
   }
 
-  panel.append(head, chooser, legend, legendNote, summary, list, renderRouteList(view, highlight, overlayUi));
+  panel.append(head, hint, chooser, legend, controls, list);
+  if (highlight) select(visible.find((layer) => layer.id === highlight.templateId), highlight.index, null, false);
+  else refreshList();
   return panel;
 }
 
@@ -1301,7 +1444,8 @@ function renderOverlayMatchCard(match, checked) {
     for (const item of onMemberships) {
       const badge = document.createElement("span");
       badge.className = "overlay-badge";
-      badge.textContent = item.templateName.replace("Template ", "T");
+      badge.textContent = item.badge;
+      badge.style.color = item.colour;
       badge.title = `${item.templateName}: ${outcome} on`;
       badges.append(badge);
     }
@@ -1309,7 +1453,10 @@ function renderOverlayMatchCard(match, checked) {
 
     const odds = document.createElement("p");
     odds.className = "odds-readout";
-    odds.textContent = displayOdds(match.odds?.[outcome]) || "Odds";
+    const prices = match.memberships.map((m) => displayOdds(m.odds?.[outcome]) || "—");
+    odds.textContent = new Set(prices).size === 1
+      ? prices[0]
+      : match.memberships.map((m, i) => `${m.badge} ${prices[i]}`).join(" · ");
     box.append(face, odds);
     outcomes.append(box);
   }
@@ -1325,214 +1472,10 @@ function legendLineStyle(templateIndex) {
   return "dashed";
 }
 
-function drawOverlayRoutes(panel, day, matches, highlight, entries) {
-  if (!entries.length || matches.length < 2) return;
-  const stack = panel.querySelector(".route-stack");
-  const ctx = prepareCanvas(stack);
-  if (!ctx) return;
-  const geometry = measureOverlayGeometry(stack, matches);
-  if (!geometry) return;
-
-  const overlayIds = matches.map((match) => match.id);
-  const lane = overlaySkipLane(stack, geometry);
-  const pending = [];
-  day.templates.forEach((template, templateIndex) => {
-    const routes = entries.filter((entry) => entry.template.id === template.id);
-    if (!routes.length) return;
-    const hopLists = routes.map(({ picks }) => templateRouteHops(template.matches, picks));
-    const slots = assignOverlaySegmentSlots(hopLists);
-    routes.forEach(({ picks, index, total }, i) => {
-      pending.push({
-        templateId: template.id,
-        templateIndex,
-        routeIndex: index,
-        routeCount: total,
-        picks,
-        segments: slots[i],
-      });
-    });
-  });
-
-  const skipLists = pending.flatMap((route) =>
-    (route.segments ?? []).map((segment) => skippedOverlayMatchIds(overlayIds, segment.fromMatchId, segment.toMatchId)),
-  );
-  const laneXs = assignSkipLaneSlots(skipLists, lane.left, lane.right);
-  let skipCursor = 0;
-  const drawn = pending.map((route) => {
-    const hops = overlayDrawnHops(route.segments, geometry, overlayIds, laneXs, skipCursor);
-    skipCursor += route.segments?.length ?? 0;
-    return { ...route, hops };
-  });
-
-  const isHighlighted = (route) =>
-    highlight &&
-    route.templateId === highlight.templateId &&
-    route.picks.every((outcome, index) => outcome === highlight.picks[index]);
-  const paintOrder = drawn.filter((route) => !isHighlighted(route));
-  const activeRoute = drawn.find((route) => isHighlighted(route));
-  if (activeRoute) paintOrder.push(activeRoute);
-
-  const dense = drawn.length > 24;
-  for (const route of paintOrder) {
-    if (!route.hops) continue;
-    const active = Boolean(isHighlighted(route));
-    const faded = Boolean(highlight) && !active;
-    ctx.globalAlpha = active ? 1 : faded ? 0.16 : dense ? 0.84 : 1;
-    ctx.strokeStyle = overlayRouteColour(route.routeIndex, route.routeCount).css;
-    ctx.lineWidth = active ? 5 : dense ? 1.6 : route.routeCount > 6 ? 3.2 : 3.8;
-    ctx.lineCap = "round";
-    ctx.lineJoin = "round";
-    ctx.setLineDash(templateLineDash(route.templateIndex));
-    ctx.beginPath();
-    for (const hop of route.hops) {
-      const points = hop.points ?? [hop.from, hop.to];
-      ctx.moveTo(points[0].x, points[0].y);
-      for (let index = 1; index < points.length; index += 1) {
-        ctx.lineTo(points[index].x, points[index].y);
-      }
-    }
-    ctx.stroke();
-    stack.routeHits.push({
-      templateId: route.templateId,
-      picks: route.picks,
-      hops: route.hops,
-    });
-  }
-  ctx.setLineDash([]);
-  ctx.globalAlpha = 1;
-}
-
-function measureOverlayGeometry(stack, matches) {
-  const stackRect = stack.getBoundingClientRect();
-  const geometry = new Map();
-  for (const match of matches) {
-    const card = stack.querySelector(`.match-card[data-match-id="${CSS.escape(match.id)}"]`);
-    if (!card) return null;
-    const boxes = {};
-    for (const outcome of OUTCOMES) {
-      const face = card.querySelector(`.outcome[data-outcome="${outcome}"]`);
-      if (!face) return null;
-      const rect = face.getBoundingClientRect();
-      boxes[outcome] = {
-        left: rect.left - stackRect.left,
-        right: rect.right - stackRect.left,
-        top: rect.top - stackRect.top,
-        bottom: rect.bottom - stackRect.top,
-      };
-    }
-    const cardRect = card.getBoundingClientRect();
-    geometry.set(match.id, {
-      boxes,
-      card: {
-        top: cardRect.top - stackRect.top,
-        bottom: cardRect.bottom - stackRect.top,
-      },
-    });
-  }
-  return geometry;
-}
-
-function overlaySkipLane(stack, geometry) {
-  let rightEdge = 0;
-  for (const card of geometry.values()) {
-    for (const outcome of OUTCOMES) {
-      rightEdge = Math.max(rightEdge, card.boxes[outcome].right);
-    }
-  }
-  const width = stack.clientWidth;
-  const left = Math.min(width - 10, rightEdge + 12);
-  const right = Math.max(left + 6, width - 6);
-  return { left, right };
-}
-
-function skippedRowBounds(geometry, matchIds) {
-  return matchIds.map((id) => {
-    const boxes = geometry.get(id)?.boxes;
-    if (!boxes) return null;
-    const faces = OUTCOMES.map((outcome) => boxes[outcome]).filter(Boolean);
-    if (faces.length === 0) return null;
-    return {
-      left: Math.min(...faces.map((box) => box.left)),
-      right: Math.max(...faces.map((box) => box.right)),
-      top: Math.min(...faces.map((box) => box.top)),
-      bottom: Math.max(...faces.map((box) => box.bottom)),
-    };
-  }).filter(Boolean);
-}
-
-function overlayDrawnHops(segments, geometry, overlayIds, laneXs, skipCursor) {
-  if (!segments) return null;
-  const hops = [];
-  segments.forEach((segment, hopIndex) => {
-    const fromCard = geometry.get(segment.fromMatchId);
-    const toCard = geometry.get(segment.toMatchId);
-    const fromBox = fromCard?.boxes?.[segment.from];
-    const toBox = toCard?.boxes?.[segment.to];
-    if (!fromBox || !toBox) return;
-    const inset = Math.min(10, (fromBox.right - fromBox.left) * 0.18);
-    const from = {
-      x: slotPosition(segment.slot, segment.count, fromBox.left + inset, fromBox.right - inset),
-      y: fromBox.bottom,
-    };
-    const to = {
-      x: slotPosition(segment.slot, segment.count, toBox.left + inset, toBox.right - inset),
-      y: toBox.top,
-    };
-    const skippedIds = skippedOverlayMatchIds(overlayIds, segment.fromMatchId, segment.toMatchId);
-    const laneX = laneXs[skipCursor + hopIndex];
-    const firstSkipped = geometry.get(skippedIds[0]);
-    const lastSkipped = geometry.get(skippedIds[skippedIds.length - 1]);
-    const corridor = skippedIds.length === 0
-      ? {}
-      : {
-          enterY: (fromCard.card.bottom + firstSkipped.card.top) / 2,
-          exitY: (lastSkipped.card.bottom + toCard.card.top) / 2,
-        };
-    hops.push({
-      from,
-      to,
-      points: overlayHopPoints(from, to, skippedRowBounds(geometry, skippedIds), laneX, corridor),
-    });
-  });
-  return hops.length === segments.length ? hops : null;
-}
-
-function distanceToHop(px, py, hop) {
-  const points = hop.points ?? [hop.from, hop.to];
-  let best = Infinity;
-  for (let index = 0; index < points.length - 1; index += 1) {
-    best = Math.min(
-      best,
-      distanceToSegment(px, py, points[index].x, points[index].y, points[index + 1].x, points[index + 1].y),
-    );
-  }
-  return best;
-}
-
-function onOverlayStackClick(event) {
-  if (event.target.closest("button, input, a, select, textarea, label")) return;
-  const stack = event.currentTarget;
-  const rect = stack.getBoundingClientRect();
-  const x = event.clientX - rect.left;
-  const y = event.clientY - rect.top;
-  let best = null;
-  let bestDistance = 10;
-  for (const route of stack.routeHits || []) {
-    for (const hop of route.hops) {
-      const distance = distanceToHop(x, y, hop);
-      if (distance < bestDistance) {
-        bestDistance = distance;
-        best = route;
-      }
-    }
-  }
-  if (!best) return;
-  toggleOverlayRoute(best.templateId, best.picks);
-}
-
-function renderSticky(template, analysis) {
-  els.stickyCount.textContent = formatCount(permutationCount(template.matches));
-  els.stickyPairs.textContent = formatCount(analysis.pairCount);
+function renderSticky(count, secondary) {
+  document.getElementById("sticky-secondary-label").textContent = overlayUi.open ? "Layers" : "Over-limit pairs";
+  els.stickyCount.textContent = formatCount(count);
+  els.stickyPairs.textContent = formatCount(secondary);
 }
 
 function startEdit(match) {
@@ -1568,16 +1511,21 @@ function removeMatch(match) {
   updateDay(markCustom(removeMatchFromDay(currentDay(), match.id)));
 }
 
+function resetDayView() {
+  listState.clear();
+  overlayUi.open = false;
+  overlayUi.checkedIds = null;
+  overlayUi.grouped = null;
+  overlayUi.mutedIds.clear();
+  overlayUi.highlight = null;
+  overlayUi.routePage = 1;
+}
+
 els.datePicker.addEventListener("change", () => {
   const next = els.datePicker.value || toIsoDate();
   state.selectedDate = next;
   persist();
-  listState.clear();
-  overlayUi.open = false;
-  overlayUi.checkedIds = null;
-  overlayUi.mutedIds.clear();
-  overlayUi.highlight = null;
-  overlayUi.routePage = 1;
+  resetDayView();
   resetForm();
   render();
 });
@@ -1617,29 +1565,24 @@ els.formCancel.addEventListener("click", () => {
 
 els.loadSample.addEventListener("click", () => {
   const day = currentDay();
-  const hasMatches = day.templates.some((template) => template.matches.length > 0) || day.unusedMatches.length > 0;
+  const hasMatches = day.templates.some((template) => template.matches.length > 0) || day.unusedMatches.length > 0 || day.snapshots?.length;
   if (hasMatches) {
-    const ok = window.confirm("Replace this day's matches with the labelled sample day?");
+    const ok = window.confirm("Replace this day's matches and snapshots with the labelled sample day?");
     if (!ok) return;
   }
   resetForm();
-  listState.clear();
-  overlayUi.open = false;
-  overlayUi.checkedIds = null;
-  overlayUi.mutedIds.clear();
-  overlayUi.highlight = null;
-  overlayUi.routePage = 1;
+  resetDayView();
   updateDay(createSampleDay());
 });
 
 els.clearDay.addEventListener("click", () => {
   const day = currentDay();
-  const hasMatches = day.templates.some((template) => template.matches.length > 0) || day.unusedMatches.length > 0;
+  const hasMatches = day.templates.some((template) => template.matches.length > 0) || day.unusedMatches.length > 0 || day.snapshots?.length;
   if (!hasMatches) return;
-  const ok = window.confirm("Clear every match on this wagering day?");
+  const ok = window.confirm("Clear every match and saved snapshot on this wagering day?");
   if (!ok) return;
   resetForm();
-  listState.clear();
+  resetDayView();
   updateDay(emptyTemplatesDay());
 });
 

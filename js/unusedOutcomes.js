@@ -1,4 +1,4 @@
-import { OUTCOMES } from "./permutations.js?v=fr2";
+import { OUTCOMES } from "./permutations.js?v=fr3";
 
 function isOn(match, outcome) {
   return match?.outcomes?.[outcome] !== false;

@@ -5,19 +5,20 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="color-scheme" content="light" />
     <title>Wager planner · Stage 6</title>
-    <link rel="icon" href="favicon.svg?v=fr2" type="image/svg+xml" />
-    <link rel="stylesheet" href="css/styles.css?v=fr2" />
-    <script type="module" src="js/app.js?v=fr2"></script>
-    <link rel="modulepreload" href="js/dates.js?v=fr2" />
-    <link rel="modulepreload" href="js/model.js?v=fr2" />
-    <link rel="modulepreload" href="js/odds.js?v=fr2" />
-    <link rel="modulepreload" href="js/overlay.js?v=fr2" />
-    <link rel="modulepreload" href="js/pairLimits.js?v=fr2" />
-    <link rel="modulepreload" href="js/permutations.js?v=fr2" />
-    <link rel="modulepreload" href="js/routes.js?v=fr2" />
-    <link rel="modulepreload" href="js/storage.js?v=fr2" />
-    <link rel="modulepreload" href="js/templates.js?v=fr2" />
-    <link rel="modulepreload" href="js/unusedOutcomes.js?v=fr2" />
+    <link rel="icon" href="favicon.svg?v=fr3" type="image/svg+xml" />
+    <link rel="stylesheet" href="css/styles.css?v=fr3" />
+    <script type="module" src="js/app.js?v=fr3"></script>
+    <link rel="modulepreload" href="js/dates.js?v=fr3" />
+    <link rel="modulepreload" href="js/model.js?v=fr3" />
+    <link rel="modulepreload" href="js/odds.js?v=fr3" />
+    <link rel="modulepreload" href="js/overlay.js?v=fr3" />
+    <link rel="modulepreload" href="js/overlayDrawing.js?v=fr3" />
+    <link rel="modulepreload" href="js/pairLimits.js?v=fr3" />
+    <link rel="modulepreload" href="js/permutations.js?v=fr3" />
+    <link rel="modulepreload" href="js/routes.js?v=fr3" />
+    <link rel="modulepreload" href="js/storage.js?v=fr3" />
+    <link rel="modulepreload" href="js/templates.js?v=fr3" />
+    <link rel="modulepreload" href="js/unusedOutcomes.js?v=fr3" />
   </head>
   <body>
     <a class="skip-link" href="#templates">Skip to templates</a>
@@ -29,10 +30,10 @@
         Matches for the wagering day in W/D/L. Tap an outcome to turn it off and drop it from the permutations.
         Type the odds under each outcome as fractions. Each permutation adds those odds, and a stake shows what each acca returns.
         Each template lists outcomes switched off while another outcome of the same match is still on.
-        Coloured lines connect W/D/L boxes. On large cards, they follow the current page of the route list.
+        Coloured lines connect W/D/L boxes. Large individual templates show one page of routes at a time.
         Outcomes that share more than 3 permutations with another match are marked.
         Exchange a match for an unused one to make another template.
-        Overlay lays chosen templates on one W/D/L stack so their routes can be compared.
+        Save a snapshot before editing. Overlay compares all combinations from your snapshots and live templates.
       </p>
     </header>
 
@@ -115,8 +116,7 @@
 
     <div class="sticky-count" aria-live="polite">
       <span>Permutations <strong id="sticky-count">0</strong></span>
-      <span>Over-limit pairs <strong id="sticky-pairs">0</strong></span>
+      <span><span id="sticky-secondary-label">Over-limit pairs</span> <strong id="sticky-pairs">0</strong></span>
     </div>
-
   </body>
 </html>
