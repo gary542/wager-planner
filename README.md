@@ -1,6 +1,6 @@
 # Wager planner
 
-Personal soccer wager planner for Gary Westwood. Stage 1 is the paper-style card of the day's matches in **W/D/L** (home win / draw / away win), with each outcome switchable so it drops out of the permutations. Stage 2 marks outcome pairs that share more than 3 permutations. Stage 3 turns that card into Template 1 and lets a match be exchanged for an unused match to make further templates. Stage 4 adds odds under each outcome and a total for every permutation. Stage 5 lists, for each template, the outcomes switched off while another outcome of the same match is still on. Stage 6 draws every current permutation's route down each template's W/D/L boxes, each in its own colour.
+Personal soccer wager planner for Gary Westwood. Stage 1 is the paper-style card of the day's matches in **W/D/L** (home win / draw / away win), with each outcome switchable so it drops out of the permutations. Stage 2 marks outcome pairs that share more than 3 permutations. Stage 3 turns that card into Template 1 and lets a match be exchanged for an unused match to make further templates. Stage 4 adds odds under each outcome and a total for every permutation. Stage 5 lists, for each template, the outcomes switched off while another outcome of the same match is still on. Stage 6 draws colour-coded permutation routes down each template's W/D/L boxes.
 
 Later stages can add more of the paper layout. Matches, outcome toggles, permutation counting, and pair-limit marking stay in separate modules so those additions can land without rewriting the core.
 
@@ -21,7 +21,7 @@ Later stages can add more of the paper layout. Matches, outcome toggles, permuta
 - Considers every pair of still-on outcomes from two different matches.
 - Counts how many current permutations contain both. That count is the product of the still-on outcomes on all the other matches, so the board does not need to list every permutation.
 - Marks a pair when the count is **more than 3**. A count of exactly 3 is allowed. The limit lives in `PAIR_REPEAT_LIMIT` in `js/pairLimits.js`.
-- Marks the matching W/D/L buttons, lists the over-limit pairs highest count first, and marks those outcomes again in the permutation list.
+- Marks the matching W/D/L buttons, lists the over-limit pairs highest count first in pages of 50, and marks those outcomes again in the permutation list.
 - Recalculates when outcomes are toggled, matches change, or the day changes. Marking only: permutations are not removed.
 
 ## What stage 3 does
@@ -58,9 +58,9 @@ Later stages can add more of the paper layout. Matches, outcome toggles, permuta
 
 ## What stage 6 does
 
-- Each template draws every current permutation's route on its W/D/L boxes, each route in its own colour.
+- The template draws all routes up to 250, including all 243 routes on the five-match sample. Above 250, it draws the current page of 50 routes plus any highlight from another page. Use **Previous** and **Next** under the route list to change pages. Counts, marks, outlay and returns still cover the full card.
 - Each route is a straight line from the bottom of its chosen box to the top of the chosen box on the next match. The line goes straight down when the outcome stays the same, and diagonally when it changes. Routes that share a segment are fanned across the box so the colours stay apart.
-- The default view shows every route, with none highlighted. Previous route and Next route step a highlight through the permutations. A highlighted route is thicker and fully opaque, and the others fade.
+- The page opens with no highlight. Previous route and Next route step a highlight through the permutations. A highlighted route is thicker and fully opaque, and the others fade.
 - Each route's colour appears as a swatch in the permutation list and in the route list, next to that wager, its **Total odds**, and both returns.
 - Tap a permutation, a route in the route list, or a drawn route to highlight it. Tap it again to clear the highlight.
 - Switched-off outcomes never appear on a route. Each template keeps its own drawing and highlight.
@@ -71,11 +71,20 @@ Later stages can add more of the paper layout. Matches, outcome toggles, permuta
 
 - The Overlay tab sits beside the template tabs. Tick two or more templates to lay them on one read-only W/D/L stack.
 - The stack shows the union of those templates' matches in kick-off order. Each match says which templates include it, and each W/D/L box carries badges for the templates where that outcome is on. A match that is only in one template is marked as that template only.
-- Every chosen template's routes are drawn in the same box-to-box style. Each route keeps the colour it has in its own template view. Line style shows the template: Template 1 solid, Template 2 dashed, Template 3 dotted, and so on, as the legend explains. If a template does not include a match, its routes skip that match in the side gap and do not cross that match's W/D/L boxes.
+- The list shows route 1 from each unmuted template, then route 2 from each, and so on. The same 250-route drawing limit applies to the combined view.
+- All templates use the same box-to-box style. Each route keeps the colour it has in its own template view. Line style shows the template: Template 1 solid, Template 2 dashed, Template 3 dotted, and so on, as the legend explains. If a template does not include a match, its routes skip that match in the side gap and do not cross that match's W/D/L boxes.
 - Tap a route to highlight it and see its template, outcomes, Total odds, and both returns. Each overlay route line uses that template's own stake. Tap a legend entry to mute or restore that template's lines. Outcome changes still happen in each template's own view.
 - Overlay choices stay in the page. They are not added to the saved day.
 
 No ads, no analytics, no paid odds or fixtures APIs.
+
+## Large cards
+
+The last match changes fastest in the W/D/L list. The planner uses the number of enabled outcomes at each position to jump directly to a route or page. It never needs the preceding pages to draw a route.
+
+Each enabled price appears in as many lines as there are combinations of the other matches. This gives the added return across all lines. For the bookmaker return, the planner sums the enabled prices for each match, multiplies those sums together, then multiplies by the stake. A missing enabled price still leaves both returns incomplete.
+
+The browser keeps the same saved days and storage key. There is no need to clear site data after updating.
 
 ## Run locally
 
@@ -96,7 +105,7 @@ The live static host can cache `js` and `css` for a week. Each release must use 
 3. Run `npm test`. The cache-version test fails if any asset or import is missing the current token, or uses a different one.
 4. Upload the site, including `.htaccess`. That file asks browsers to revalidate `.html`, `.js`, and `.css`.
 
-This release uses token `fr1`.
+This release uses token `fr2`.
 
 ## Tests
 
@@ -104,7 +113,7 @@ This release uses token `fr1`.
 npm test
 ```
 
-Tests cover permutation counting, listing, pagination, pair-limit marking, templates, exchanges, fractional odds, stake returns, unused-outcome lists, permutation routes, overlay match merging, and saving/loading a day.
+Large-card tests exercise the first and last pages of a 20-match card (3,486,784,401 routes), off-page highlights, overlay paging and return totals. Other tests cover permutation counting, listing, pagination, pair-limit marking, templates, exchanges, fractional odds, stake returns, unused-outcome lists, permutation routes, overlay match merging, and saving/loading a day.
 
 ## Project layout
 

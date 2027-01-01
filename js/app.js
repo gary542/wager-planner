@@ -1,21 +1,22 @@
-import { formatWageringDay, toIsoDate } from "./dates.js?v=fr1";
-import { createMatch, createSampleDay, sortMatches, validateMatchInput } from "./model.js?v=fr1";
+import { formatWageringDay, toIsoDate } from "./dates.js?v=fr2";
+import { createMatch, createSampleDay, validateMatchInput } from "./model.js?v=fr2";
 import {
   DEFAULT_PAGE_SIZE,
   OUTCOME_LABELS,
   OUTCOMES,
+  formatCount,
   getPermutationPage,
-  iteratePermutations,
+  pageBounds,
   permutationCount,
   permutationExplanation,
-} from "./permutations.js?v=fr1";
+} from "./permutations.js?v=fr2";
 import {
   PAIR_REPEAT_LIMIT,
   analysePairLimits,
   outcomeKey,
   permutationRowMarks,
-} from "./pairLimits.js?v=fr1";
-import { getDay, loadState, saveState, setDay } from "./storage.js?v=fr1";
+} from "./pairLimits.js?v=fr2";
+import { loadState, saveState, setDay } from "./storage.js?v=fr2";
 import {
   addMatchToTemplate,
   addUnusedMatch,
@@ -28,22 +29,16 @@ import {
   unusedMatchesForDay,
   updateMatchDetails,
   updateMatchOdds,
-  updateTemplateMatches,
   updateTemplateStake,
-} from "./templates.js?v=fr1";
+} from "./templates.js?v=fr2";
 import {
   displayOdds,
-  formatAddedReturn,
-  formatBookmakerReturn,
-  formatPermutationOdds,
+  formatAccaMoney,
   formatPounds,
   parseOdds,
-  parseStake,
-  permutationOddsTotal,
-  permutationReturns,
-  storedOddsValue,
-} from "./odds.js?v=fr1";
-import { unusedOutcomesForTemplate } from "./unusedOutcomes.js?v=fr1";
+  templateReturns,
+} from "./odds.js?v=fr2";
+import { unusedOutcomesForTemplate } from "./unusedOutcomes.js?v=fr2";
 import {
   assignSegmentSlots,
   formatRouteCountLabel,
@@ -52,8 +47,9 @@ import {
   permutationAt,
   resolveHighlight,
   routeColour,
-  spreadSlots,
-} from "./routes.js?v=fr1";
+  routeView,
+  slotPosition,
+} from "./routes.js?v=fr2";
 import {
   assignOverlaySegmentSlots,
   assignSkipLaneSlots,
@@ -61,16 +57,22 @@ import {
   mergeOverlayMatches,
   overlayHopPoints,
   overlayRouteColour,
-  overlayRouteCount,
   resolveOverlayHighlight,
   skippedOverlayMatchIds,
   templateLineDash,
   templateLineStyleName,
   templateRouteHops,
-} from "./overlay.js?v=fr1";
+} from "./overlay.js?v=fr2";
 
 const storage = window.localStorage;
-let state = loadState(storage);
+const state = loadState(storage);
+const sideBySide = window.matchMedia("(min-width: 980px)");
+// Observe the stacks, not the viewport. The first notification comes after
+// layout, and only new or resized stacks need their canvas redrawn.
+const routeDraws = new WeakMap();
+const stackObserver = new ResizeObserver((entries) => {
+  for (const { target } of entries) routeDraws.get(target)?.();
+});
 let editingId = null;
 const listState = new Map();
 const overlayUi = {
@@ -78,7 +80,7 @@ const overlayUi = {
   checkedIds: null,
   mutedIds: new Set(),
   highlight: null,
-  page: 1,
+  routePage: 1,
 };
 
 const els = {
@@ -109,7 +111,10 @@ const els = {
 };
 
 function currentDay() {
-  return getDay(state, state.selectedDate);
+  // loadState and setDay already migrate days. Keep a new day's template
+  // ID stable between the initial render and the first edit, too.
+  state.days[state.selectedDate] ??= emptyTemplatesDay();
+  return state.days[state.selectedDate];
 }
 
 function persist() {
@@ -123,20 +128,15 @@ function updateDay(day) {
 }
 
 function fillAccaMoney(block, matches, picks, stake) {
-  const total = permutationOddsTotal(matches, picks);
-  const result = permutationReturns(matches, picks, stake);
-  const lines = [
-    [formatPermutationOdds(total), !total.complete],
-    [formatAddedReturn(result), !result.complete],
-    [formatBookmakerReturn(result), !result.complete],
-  ];
-  block.replaceChildren();
-  for (const [text, incomplete] of lines) {
-    const row = document.createElement("span");
-    row.className = incomplete ? "perm-odds is-incomplete" : "perm-odds";
-    row.textContent = text;
-    block.append(row);
-  }
+  const money = formatAccaMoney(matches, picks, stake);
+  money.lines.forEach((text, i) => {
+    const row = block.children[i] ?? document.createElement("span");
+    const complete = i === 0 ? money.oddsComplete : money.complete;
+    const className = complete ? "perm-odds" : "perm-odds is-incomplete";
+    if (row.className !== className) row.className = className;
+    if (row.textContent !== text) row.textContent = text;
+    if (!row.parentNode) block.append(row);
+  });
 }
 
 function accaMoneyBlock(matches, picks, stake) {
@@ -147,57 +147,17 @@ function accaMoneyBlock(matches, picks, stake) {
   return block;
 }
 
-function templateStakeTotals(template) {
-  const stake = parseStake(template.stake);
-  const count = permutationCount(template.matches);
-  if (stake == null) {
-    return {
-      outlay: "Total outlay: incomplete",
-      added: "Total return (added odds): incomplete",
-      bookmaker: "Total bookmaker return: incomplete",
-      complete: false,
-    };
-  }
-  if (count === 0) {
-    return {
-      outlay: `Total outlay: ${formatPounds(0)}`,
-      added: "Total return (added odds): incomplete",
-      bookmaker: "Total bookmaker return: incomplete",
-      complete: false,
-    };
-  }
-
-  let added = 0;
-  let bookmaker = 0;
-  for (const picks of iteratePermutations(template.matches)) {
-    const result = permutationReturns(template.matches, picks, template.stake);
-    if (!result.complete) {
-      return {
-        outlay: `Total outlay: ${formatPounds(stake * count)}`,
-        added: "Total return (added odds): incomplete",
-        bookmaker: "Total bookmaker return: incomplete",
-        complete: false,
-      };
-    }
-    added += result.addedReturn;
-    bookmaker += result.bookmakerReturn;
-  }
-
-  return {
-    outlay: `Total outlay: ${formatPounds(stake * count)}`,
-    added: `Total return (added odds): ${formatPounds(added)}`,
-    bookmaker: `Total bookmaker return: ${formatPounds(bookmaker)}`,
-    complete: true,
-  };
-}
-
 function fillStakeFigures(figures, template) {
-  const totals = templateStakeTotals(template);
+  const totals = templateReturns(template.matches, template.stake);
   figures.replaceChildren();
-  for (const text of [totals.outlay, totals.added, totals.bookmaker]) {
+  for (const [label, value] of [
+    ["Total outlay", totals.outlay],
+    ["Total return (added odds)", totals.addedReturn],
+    ["Total bookmaker return", totals.bookmakerReturn],
+  ]) {
     const line = document.createElement("p");
-    line.className = totals.complete || text.startsWith("Total outlay: £") ? "stake-figure" : "stake-figure is-incomplete";
-    line.textContent = text;
+    line.className = value == null ? "stake-figure is-incomplete" : "stake-figure";
+    line.textContent = `${label}: ${value == null ? "incomplete" : formatPounds(value)}`;
     figures.append(line);
   }
 }
@@ -221,9 +181,9 @@ function renderStakePanel(template) {
   input.setAttribute("aria-label", `Stake in pounds for ${template.name}`);
   input.addEventListener("input", () => {
     const next = updateTemplateStake(currentDay(), template.id, input.value);
-    setDay(state, state.selectedDate, next);
+    state.days[state.selectedDate] = next;
     persist();
-    refreshStakeFigures(template.id);
+    refreshStakeFigures(getTemplate(next, template.id));
   });
   label.append(caption, input);
 
@@ -233,20 +193,24 @@ function renderStakePanel(template) {
 
   const figures = document.createElement("div");
   figures.className = "stake-figures";
-  fillStakeFigures(figures, getTemplate(currentDay(), template.id));
+  fillStakeFigures(figures, template);
 
   wrap.append(label, hint, figures);
   return wrap;
 }
 
-function refreshStakeFigures(templateId) {
-  const day = currentDay();
-  const template = getTemplate(day, templateId);
-  const panel = document.querySelector(`.template-panel[data-template-id="${CSS.escape(templateId)}"]`);
+function templatePanel(templateId) {
+  return els.templatePanels.querySelector(`.template-panel[data-template-id="${CSS.escape(templateId)}"]`);
+}
+
+function refreshStakeFigures(template, matchIndex, outcome) {
+  const panel = templatePanel(template.id);
   const figures = panel?.querySelector(".stake-figures");
   if (figures) fillStakeFigures(figures, template);
   panel?.querySelectorAll(".acca-money").forEach((block) => {
-    fillAccaMoney(block, template.matches, [...(block.dataset.picks || "")], template.stake);
+    const picks = block.dataset.picks;
+    if (outcome && picks[matchIndex] !== outcome) return;
+    fillAccaMoney(block, template.matches, [...picks], template.stake);
   });
 }
 
@@ -265,7 +229,7 @@ function currentHighlight(template) {
   const ui = listUi(template.id);
   const route = resolveHighlight(template.matches, ui.routePicks);
   ui.routePicks = route.picks;
-  return route;
+  return { ...route, templateId: template.id };
 }
 
 function colourSwatch(index, total) {
@@ -274,6 +238,14 @@ function colourSwatch(index, total) {
   swatch.style.background = routeColour(index, total).css;
   swatch.setAttribute("aria-hidden", "true");
   return swatch;
+}
+
+function refreshTemplatePanel(templateId) {
+  const panel = templatePanel(templateId);
+  const day = currentDay();
+  const template = getTemplate(day, templateId);
+  stackObserver.unobserve(panel.querySelector(".route-stack"));
+  panel.replaceWith(renderTemplatePanel(day, template, analysePairLimits(template.matches)));
 }
 
 function highlightRoute(templateId, index) {
@@ -285,7 +257,7 @@ function highlightRoute(templateId, index) {
   ui.routePicks = picks;
   ui.page = Math.floor(index / DEFAULT_PAGE_SIZE) + 1;
   ui.routePage = Math.floor(index / DEFAULT_PAGE_SIZE) + 1;
-  render();
+  refreshTemplatePanel(templateId);
 }
 
 function toggleRoute(templateId, index) {
@@ -294,7 +266,7 @@ function toggleRoute(templateId, index) {
   const highlight = currentHighlight(template);
   if (highlight.index === index) {
     listUi(templateId).routePicks = null;
-    render();
+    refreshTemplatePanel(templateId);
     return;
   }
   highlightRoute(templateId, index);
@@ -325,9 +297,10 @@ function render() {
   els.sampleBanner.hidden = !day.isSample;
   renderDestinationOptions(day);
   renderUnused(day);
-  renderTemplates(day);
-  renderSticky(day);
-  scheduleRouteDraw();
+  const active = getTemplate(day, day.activeTemplateId);
+  const analysis = analysePairLimits(active.matches);
+  renderTemplates(day, analysis);
+  renderSticky(active, analysis);
 }
 
 function renderDestinationOptions(day) {
@@ -393,7 +366,8 @@ function checkedOverlayTemplates(day) {
   return day.templates.filter((template) => ids.includes(template.id));
 }
 
-function renderTemplates(day) {
+function renderTemplates(day, activeAnalysis) {
+  stackObserver.disconnect();
   els.templateTabs.replaceChildren();
   els.templatePanels.replaceChildren();
   els.templatePanels.classList.toggle("is-side-by-side", !overlayUi.open && day.templates.length > 1);
@@ -410,9 +384,11 @@ function renderTemplates(day) {
       updateDay({ ...currentDay(), activeTemplateId: template.id });
     });
     els.templateTabs.append(tab);
-    const panel = renderTemplatePanel(day, template);
-    if (overlayUi.open) panel.hidden = true;
-    els.templatePanels.append(panel);
+    const active = template.id === day.activeTemplateId;
+    if (!overlayUi.open && (active || sideBySide.matches)) {
+      const analysis = active ? activeAnalysis : analysePairLimits(template.matches);
+      els.templatePanels.append(renderTemplatePanel(day, template, analysis));
+    }
   }
 
   const overlayTab = document.createElement("button");
@@ -430,9 +406,11 @@ function renderTemplates(day) {
   if (overlayUi.open) els.templatePanels.append(renderOverlayPanel(day));
 }
 
-function renderTemplatePanel(day, template) {
-  const analysis = analysePairLimits(template.matches);
+function renderTemplatePanel(day, template, analysis) {
   const route = currentHighlight(template);
+  const ui = listUi(template.id);
+  const view = routeView([template], ui.routePage, route);
+  ui.routePage = view.page;
   const panel = document.createElement("section");
   panel.className = "panel template-panel";
   panel.dataset.templateId = template.id;
@@ -457,30 +435,31 @@ function renderTemplatePanel(day, template) {
     list.append(empty);
   } else {
     template.matches.forEach((match, matchIndex) => {
-      list.append(renderMatchCard(day, template, match, matchIndex, analysis, route));
+      list.append(renderMatchCard(template, match, matchIndex, analysis, route));
     });
     const arrows = document.createElement("canvas");
     arrows.className = "route-arrows";
     arrows.setAttribute("aria-hidden", "true");
     list.append(arrows);
     list.addEventListener("click", (event) => onRouteStackClick(event, template.id));
+    observeStack(list, () => drawTemplateRoute(panel, template, route, view.drawn));
   }
 
   panel.append(
     head,
     renderStakePanel(template),
-    renderRouteControls(template, route),
+    renderRouteControls(template, route, view),
     list,
-    renderRouteList(template, route),
+    renderRouteList(view, route, ui),
     renderUnusedOutcomes(template),
-    renderExchangePanel(day, template),
-    renderPairPanel(template.matches, analysis),
+    renderExchangePanel(day, template, analysis),
+    renderPairPanel(template.matches, analysis, ui),
     renderPermutations(template, analysis, route),
   );
   return panel;
 }
 
-function renderRouteControls(template, route) {
+function renderRouteControls(template, route, view) {
   const wrap = document.createElement("div");
   wrap.className = "route-controls";
 
@@ -510,7 +489,7 @@ function renderRouteControls(template, route) {
     path.textContent =
       route.total === 0
         ? "No route to show."
-        : "Every current route is drawn. Highlight one to follow its colour, outcomes, and Total odds.";
+        : "Highlight a route to follow its colour, outcomes and total odds.";
     odds.textContent = "Total odds, returns, and bookmaker returns are shown on each route.";
     summary.append(label, path, odds);
   }
@@ -531,38 +510,59 @@ function renderRouteControls(template, route) {
   next.addEventListener("click", () => stepRoute(template.id, 1));
   actions.append(prev, next);
 
+  if (view.paged) summary.append(drawingNote(view));
   wrap.append(summary, actions);
   return wrap;
 }
 
-function renderRouteList(template, highlight) {
+function pageStatus(page) {
+  const status = document.createElement("p");
+  status.className = "hint";
+  status.textContent = `Showing ${formatCount(page.start)}–${formatCount(page.end)} of ${formatCount(page.total)}.`;
+  return status;
+}
+
+function renderPager(page, onChange) {
+  const pager = document.createElement("div");
+  pager.className = "pager";
+  for (const [label, delta] of [["Previous", -1], ["Next", 1]]) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "btn btn-secondary";
+    button.textContent = label;
+    const target = page.page + delta;
+    button.disabled = target < 1 || target > page.pageCount;
+    button.addEventListener("click", () => onChange(target));
+    pager.append(button);
+  }
+  return pager;
+}
+
+function drawingNote(view) {
+  const note = pageStatus(view);
+  note.textContent += " Lines follow the current route list page. A highlighted route stays visible when you change pages.";
+  return note;
+}
+
+function renderRouteList(view, highlight, ui) {
+  const overlay = ui === overlayUi;
   const wrap = document.createElement("div");
   wrap.className = "route-list-block";
   const heading = document.createElement("h3");
-  heading.textContent = "Route list";
+  heading.textContent = overlay ? "Overlay route list" : "Route list";
   const hint = document.createElement("p");
   hint.className = "hint";
-  hint.textContent = "Each route has its own colour. Tap a route to highlight it, and tap it again to show every route equally.";
+  hint.textContent = view.total === 0
+    ? "No routes to show."
+    : "Tap a route to highlight it. Tap it again to clear the highlight.";
   wrap.append(heading, hint);
+  if (view.total === 0) return wrap;
 
-  const ui = listUi(template.id);
-  const page = getPermutationPage(template.matches, ui.routePage, DEFAULT_PAGE_SIZE);
-  ui.routePage = page.page;
-  const status = document.createElement("p");
-  status.className = "hint";
-  status.textContent =
-    page.total === 0
-      ? "No routes to show."
-      : `Showing ${page.start.toLocaleString("en-GB")}–${page.end.toLocaleString("en-GB")} of ${page.total.toLocaleString("en-GB")}.`;
-  wrap.append(status);
-
-  if (page.total === 0) return wrap;
-
+  wrap.append(pageStatus(view));
   const list = document.createElement("ol");
   list.className = "route-text-list";
-  page.items.forEach((picks, index) => {
-    const routeIndex = page.start - 1 + index;
-    const selected = highlight.index === routeIndex;
+  for (const { template, index, total, picks } of view.items) {
+    const selected = highlight?.index === index && highlight.templateId === template.id;
     const item = document.createElement("li");
     item.className = selected ? "is-selected-route" : "";
     const button = document.createElement("button");
@@ -571,46 +571,30 @@ function renderRouteList(template, highlight) {
     button.setAttribute("aria-pressed", selected ? "true" : "false");
     const title = document.createElement("span");
     title.className = "route-text-title";
-    title.append(
-      colourSwatch(routeIndex, page.total),
-      document.createTextNode(formatRouteLabel(routeIndex, page.total)),
-    );
+    const prefix = overlay ? `${template.name} · ` : "";
+    title.append(colourSwatch(index, total), document.createTextNode(prefix + formatRouteLabel(index, total)));
     const text = document.createElement("span");
     text.className = "route-text-path";
     text.textContent = formatRouteText(template.matches, picks);
     button.append(title, text, accaMoneyBlock(template.matches, picks, template.stake));
-    button.addEventListener("click", () => toggleRoute(template.id, routeIndex));
+    button.addEventListener("click", () => {
+      if (overlay) toggleOverlayRoute(template.id, picks);
+      else toggleRoute(template.id, index);
+    });
     item.append(button);
     list.append(item);
-  });
+  }
 
-  const pager = document.createElement("div");
-  pager.className = "pager";
-  const prev = document.createElement("button");
-  prev.type = "button";
-  prev.className = "btn btn-secondary";
-  prev.textContent = "Previous";
-  prev.disabled = page.page <= 1;
-  prev.addEventListener("click", () => {
-    ui.routePage -= 1;
-    render();
-  });
-  const next = document.createElement("button");
-  next.type = "button";
-  next.className = "btn btn-secondary";
-  next.textContent = "Next";
-  next.disabled = page.pageCount === 0 || page.page >= page.pageCount;
-  next.addEventListener("click", () => {
-    ui.routePage += 1;
-    render();
-  });
-  pager.append(prev, next);
-  wrap.append(list, pager);
+  wrap.append(list, renderPager(view, (number) => {
+    ui.routePage = number;
+    if (overlay) render();
+    else refreshTemplatePanel(highlight.templateId);
+  }));
   return wrap;
 }
 
-function renderMatchCard(day, template, match, matchIndex, analysis, route) {
-  const overLimitMatch = matchInOverLimitPairs(template, match.id);
+function renderMatchCard(template, match, matchIndex, analysis, route) {
+  const overLimitMatch = matchInOverLimitPairs(template, match.id, analysis);
   const card = document.createElement("article");
   card.className = overLimitMatch ? "match-card is-over-limit-match" : "match-card";
   card.dataset.matchId = match.id;
@@ -682,21 +666,16 @@ function renderMatchCard(day, template, match, matchIndex, analysis, route) {
     odds.addEventListener("keydown", (event) => event.stopPropagation());
     odds.addEventListener("input", () => {
       const next = updateMatchOdds(currentDay(), match.id, outcome, odds.value);
-      setDay(state, state.selectedDate, next);
+      state.days[state.selectedDate] = next;
       persist();
       refreshOddsFields(match.id, outcome, odds);
-      refreshPermutationOdds();
+      refreshPermutationOdds(match.id, outcome);
     });
     odds.addEventListener("blur", () => {
-      const parsed = parseOdds(odds.value);
-      if (parsed == null) return;
-      const stored = storedOddsValue(odds.value);
-      odds.value = displayOdds(stored);
-      const next = updateMatchOdds(currentDay(), match.id, outcome, stored);
-      setDay(state, state.selectedDate, next);
-      persist();
+      // The input event already saved the decimal price. Only format the
+      // display here, so focusing a rounded fraction never changes the odds.
+      odds.value = displayOdds(odds.value);
       refreshOddsFields(match.id, outcome, odds);
-      refreshPermutationOdds();
     });
 
     box.append(button, odds);
@@ -740,7 +719,7 @@ function renderUnusedOutcomes(template) {
   const count = document.createElement("p");
   count.className = "pair-count";
   const word = result.count === 1 ? "outcome" : "outcomes";
-  count.textContent = `${result.count.toLocaleString("en-GB")} ${word}`;
+  count.textContent = `${formatCount(result.count)} ${word}`;
   head.append(heading, count);
 
   const explain = document.createElement("p");
@@ -780,7 +759,7 @@ function renderUnusedOutcomes(template) {
   return wrap;
 }
 
-function renderExchangePanel(day, template) {
+function renderExchangePanel(day, template, analysis) {
   const wrap = document.createElement("div");
   wrap.className = "exchange-panel";
   const title = document.createElement("p");
@@ -795,7 +774,7 @@ function renderExchangePanel(day, template) {
   for (const match of template.matches) {
     const option = document.createElement("option");
     option.value = match.id;
-    const marked = matchInOverLimitPairs(template, match.id) ? " · marked" : "";
+    const marked = matchInOverLimitPairs(template, match.id, analysis) ? " · marked" : "";
     option.textContent = `${match.kickoff} ${matchLabel(match)}${marked}`;
     outSelect.append(option);
   }
@@ -833,7 +812,7 @@ function renderExchangePanel(day, template) {
   return wrap;
 }
 
-function renderPairPanel(matches, analysis) {
+function renderPairPanel(matches, analysis, ui) {
   const wrap = document.createElement("div");
   wrap.className = "pair-block";
   const head = document.createElement("div");
@@ -843,7 +822,7 @@ function renderPairPanel(matches, analysis) {
   const count = document.createElement("p");
   count.className = "pair-count";
   const pairWord = analysis.pairCount === 1 ? "pair" : "pairs";
-  count.textContent = `${analysis.pairCount.toLocaleString("en-GB")} ${pairWord}`;
+  count.textContent = `${formatCount(analysis.pairCount)} ${pairWord}`;
   head.append(heading, count);
 
   const explain = document.createElement("p");
@@ -863,7 +842,9 @@ function renderPairPanel(matches, analysis) {
 
   const list = document.createElement("ol");
   list.className = "pair-list";
-  for (const pair of analysis.pairs) {
+  const page = pageBounds(analysis.pairCount, ui.pairPage);
+  ui.pairPage = page.page;
+  for (const pair of analysis.pairs.slice(page.start - 1, page.end)) {
     const item = document.createElement("li");
     const names = document.createElement("p");
     names.className = "pair-names";
@@ -871,11 +852,17 @@ function renderPairPanel(matches, analysis) {
     const shared = document.createElement("p");
     shared.className = "pair-shared";
     const times = pair.count === 1 ? "permutation" : "permutations";
-    shared.textContent = `${pair.count.toLocaleString("en-GB")} shared ${times}`;
+    shared.textContent = `${formatCount(pair.count)} shared ${times}`;
     item.append(names, shared);
     list.append(item);
   }
   wrap.append(list);
+  if (page.pageCount > 1) {
+    wrap.append(pageStatus(page), renderPager(page, (number) => {
+      ui.pairPage = number;
+      wrap.replaceWith(renderPairPanel(matches, analysis, ui));
+    }));
+  }
   return wrap;
 }
 
@@ -884,6 +871,10 @@ function renderPermutations(template, analysis, route) {
   const ui = listUi(template.id);
   const wrap = document.createElement("div");
   wrap.className = "perm-block";
+  const refreshList = () => {
+    const current = getTemplate(currentDay(), template.id);
+    wrap.replaceWith(renderPermutations(current, analysis, route));
+  };
   const heading = document.createElement("h3");
   heading.textContent = "Permutations";
   const count = permutationCount(matches);
@@ -891,7 +882,7 @@ function renderPermutations(template, analysis, route) {
   countLine.className = "count-line";
   const countValue = document.createElement("span");
   countValue.className = "perm-count";
-  countValue.textContent = count.toLocaleString("en-GB");
+  countValue.textContent = formatCount(count);
   const countLabel = document.createElement("span");
   countLabel.textContent = count === 1 ? "combination" : "combinations";
   countLine.append(countValue, countLabel);
@@ -908,7 +899,7 @@ function renderPermutations(template, analysis, route) {
   toggle.textContent = ui.open ? "Hide permutation list" : "View permutation list";
   toggle.addEventListener("click", () => {
     ui.open = !ui.open;
-    render();
+    refreshList();
   });
 
   wrap.append(heading, countLine, explain, toggle);
@@ -920,14 +911,8 @@ function renderPermutations(template, analysis, route) {
   const hint = document.createElement("p");
   hint.className = "hint";
   hint.textContent = "Each permutation has the same colour as its route. Tap a permutation to highlight that route, and tap it again to clear the highlight. Total odds add the prices of the outcomes on that line and show that sum as a fraction. Return (added odds) uses that sum. Bookmaker return multiplies the prices. Marked outcomes share more than 3 permutations with another outcome on that same line.";
-  const status = document.createElement("p");
-  status.className = "hint";
   const page = getPermutationPage(matches, ui.page, DEFAULT_PAGE_SIZE);
   ui.page = page.page;
-  status.textContent =
-    page.total === 0
-      ? "No permutations to show."
-      : `Showing ${page.start.toLocaleString("en-GB")}–${page.end.toLocaleString("en-GB")} of ${page.total.toLocaleString("en-GB")}.`;
 
   const list = document.createElement("ol");
   list.className = "perm-list";
@@ -938,7 +923,7 @@ function renderPermutations(template, analysis, route) {
     label.className = "perm-index";
     label.append(
       colourSwatch(routeIndex, page.total),
-      document.createTextNode(`Permutation ${(page.start + index).toLocaleString("en-GB")}`),
+      document.createTextNode(`Permutation ${formatCount(page.start + index)}`),
     );
     const row = document.createElement("div");
     row.className = "perm-picks";
@@ -972,28 +957,10 @@ function renderPermutations(template, analysis, route) {
     list.append(item);
   });
 
-  const pager = document.createElement("div");
-  pager.className = "pager";
-  const prev = document.createElement("button");
-  prev.type = "button";
-  prev.className = "btn btn-secondary";
-  prev.textContent = "Previous";
-  prev.disabled = page.page <= 1;
-  prev.addEventListener("click", () => {
-    ui.page -= 1;
-    render();
-  });
-  const next = document.createElement("button");
-  next.type = "button";
-  next.className = "btn btn-secondary";
-  next.textContent = "Next";
-  next.disabled = page.pageCount === 0 || page.page >= page.pageCount;
-  next.addEventListener("click", () => {
-    ui.page += 1;
-    render();
-  });
-  pager.append(prev, next);
-  listWrap.append(hint, status, list, pager);
+  listWrap.append(hint, pageStatus(page), list, renderPager(page, (number) => {
+    ui.page = number;
+    refreshList();
+  }));
   wrap.append(listWrap);
   return wrap;
 }
@@ -1007,69 +974,58 @@ function refreshOddsFields(matchId, outcome, source) {
   });
 }
 
-function refreshPermutationOdds() {
-  const day = currentDay();
-  for (const template of day.templates) {
-    refreshStakeFigures(template.id);
-  }
-  const overlay = document.querySelector(".overlay-panel");
-  overlay?.querySelectorAll(".acca-money").forEach((block) => {
-    const template = getTemplate(day, block.dataset.templateId);
-    if (!template) return;
-    fillAccaMoney(block, template.matches, [...(block.dataset.picks || "")], template.stake);
-  });
-}
-
-function scheduleRouteDraw() {
-  requestAnimationFrame(() => {
-    drawAllRoutes();
-    requestAnimationFrame(drawAllRoutes);
-  });
-}
-
-function drawAllRoutes() {
-  const day = currentDay();
-  if (overlayUi.open) {
-    const panel = document.querySelector(".overlay-panel");
-    if (panel && panel.getClientRects().length > 0) drawOverlayRoutes(panel, day);
-    return;
-  }
-  for (const template of day.templates) {
-    const panel = document.querySelector(`.template-panel[data-template-id="${CSS.escape(template.id)}"]`);
-    if (!panel || panel.getClientRects().length === 0) continue;
-    drawTemplateRoute(panel, template);
+function refreshPermutationOdds(matchId, outcome) {
+  // Only mounted, editable templates can have live price inputs.
+  for (const template of currentDay().templates) {
+    const index = template.matches.findIndex((match) => match.id === matchId);
+    if (index >= 0 && template.matches[index].outcomes[outcome] !== false) {
+      refreshStakeFigures(template, index, outcome);
+    }
   }
 }
 
-function drawTemplateRoute(panel, template) {
-  const stack = panel.querySelector(".route-stack");
-  const canvas = stack?.querySelector(".route-arrows");
-  if (!stack || !canvas) return;
+function observeStack(stack, draw) {
+  routeDraws.set(stack, draw);
+  stackObserver.observe(stack);
+}
 
-  const routes = [...iteratePermutations(template.matches)];
-
+function prepareCanvas(stack) {
+  const canvas = stack.querySelector(".route-arrows");
   const width = stack.clientWidth;
   const height = stack.clientHeight;
-  const ratio = window.devicePixelRatio || 1;
-  canvas.width = Math.max(1, Math.round(width * ratio));
-  canvas.height = Math.max(1, Math.round(height * ratio));
-  canvas.style.width = `${width}px`;
-  canvas.style.height = `${height}px`;
+  if (!width || !height) return null;
+
+  // CSS sizes the canvas to the stack. Limit its backing bitmap on tall
+  // cards and high-DPI phones while keeping hit testing in CSS pixels.
+  const ratio = Math.min(
+    window.devicePixelRatio || 1,
+    8192 / Math.max(width, height),
+    Math.sqrt(4_000_000 / (width * height)),
+  );
+  const pixelWidth = Math.max(1, Math.floor(width * ratio));
+  const pixelHeight = Math.max(1, Math.floor(height * ratio));
+  if (canvas.width !== pixelWidth) canvas.width = pixelWidth;
+  if (canvas.height !== pixelHeight) canvas.height = pixelHeight;
   const ctx = canvas.getContext("2d");
-  ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
+  if (!ctx) return null;
+  ctx.setTransform(pixelWidth / width, 0, 0, pixelHeight / height, 0, 0);
   ctx.clearRect(0, 0, width, height);
   stack.routeHits = [];
+  return ctx;
+}
 
-  if (routes.length === 0 || template.matches.length < 2) return;
-
+function drawTemplateRoute(panel, template, highlight, routes) {
+  if (!routes.length || template.matches.length < 2) return;
+  const stack = panel.querySelector(".route-stack");
+  const ctx = prepareCanvas(stack);
+  if (!ctx) return;
   const geometry = measureRouteGeometry(stack, template.matches);
   if (!geometry) return;
 
-  const segments = assignSegmentSlots(routes);
-  const highlight = currentHighlight(template);
-  const drawn = routes.map((picks, routeIndex) => ({
-    routeIndex,
-    hops: routeHops(segments[routeIndex], geometry),
+  const segments = assignSegmentSlots(routes.map((route) => route.picks));
+  const drawn = routes.map((route, i) => ({
+    routeIndex: route.index,
+    hops: routeHops(segments[i], geometry),
   }));
 
   const paintOrder = drawn.filter((route) => route.routeIndex !== highlight.index);
@@ -1078,7 +1034,7 @@ function drawTemplateRoute(panel, template) {
 
   for (const route of paintOrder) {
     if (!route.hops) continue;
-    const colour = routeColour(route.routeIndex, routes.length).css;
+    const colour = routeColour(route.routeIndex, highlight.total).css;
     const active = route.routeIndex === highlight.index;
     const faded = highlight.index >= 0 && !active;
     const dense = routes.length > 24;
@@ -1086,12 +1042,12 @@ function drawTemplateRoute(panel, template) {
     ctx.strokeStyle = colour;
     ctx.lineWidth = active ? 5 : dense ? 1.6 : routes.length > 6 ? 3.2 : 3.8;
     ctx.lineCap = "round";
+    ctx.beginPath();
     for (const hop of route.hops) {
-      ctx.beginPath();
       ctx.moveTo(hop.from.x, hop.from.y);
       ctx.lineTo(hop.to.x, hop.to.y);
-      ctx.stroke();
     }
+    ctx.stroke();
     stack.routeHits.push({ routeIndex: route.routeIndex, hops: route.hops });
   }
   ctx.globalAlpha = 1;
@@ -1127,11 +1083,11 @@ function routeHops(segments, geometry) {
     const inset = Math.min(10, (fromBox.right - fromBox.left) * 0.18);
     return {
       from: {
-        x: spreadSlots(segment.count, fromBox.left + inset, fromBox.right - inset)[segment.slot],
+        x: slotPosition(segment.slot, segment.count, fromBox.left + inset, fromBox.right - inset),
         y: fromBox.bottom,
       },
       to: {
-        x: spreadSlots(segment.count, toBox.left + inset, toBox.right - inset)[segment.slot],
+        x: slotPosition(segment.slot, segment.count, toBox.left + inset, toBox.right - inset),
         y: toBox.top,
       },
     };
@@ -1219,6 +1175,7 @@ function renderOverlayPanel(day) {
       if (input.checked) next.add(template.id);
       else next.delete(template.id);
       overlayUi.checkedIds = [...next];
+      overlayUi.routePage = 1;
       overlayUi.highlight = null;
       render();
     });
@@ -1238,11 +1195,13 @@ function renderOverlayPanel(day) {
     sample.className = "overlay-legend-line";
     sample.style.borderTopStyle = legendLineStyle(templateIndex);
     const text = document.createElement("span");
-    text.textContent = `${template.name} · ${templateLineStyleName(templateIndex)} lines · ${permutationCount(template.matches).toLocaleString("en-GB")} routes`;
+    text.textContent = `${template.name} · ${templateLineStyleName(templateIndex)} lines · ${formatCount(permutationCount(template.matches))} routes`;
     button.append(sample, text);
     button.addEventListener("click", () => {
       if (overlayUi.mutedIds.has(template.id)) overlayUi.mutedIds.delete(template.id);
       else overlayUi.mutedIds.add(template.id);
+      if (overlayUi.highlight?.templateId === template.id) overlayUi.highlight = null;
+      overlayUi.routePage = 1;
       render();
     });
     legend.append(button);
@@ -1252,6 +1211,9 @@ function renderOverlayPanel(day) {
   legendNote.textContent = "Line style shows the template. Each route keeps the colour it has in its own template.";
 
   const highlight = overlayHighlight(day);
+  const visible = checked.filter((template) => !overlayUi.mutedIds.has(template.id));
+  const view = routeView(visible, overlayUi.routePage, highlight);
+  overlayUi.routePage = view.page;
   const summary = document.createElement("div");
   summary.className = "route-controls";
   const summaryText = document.createElement("p");
@@ -1270,10 +1232,11 @@ function renderOverlayPanel(day) {
     summaryText.textContent =
       checked.length < 2
         ? "Choose two or more templates to overlay their routes."
-        : `${overlayRouteCount(checked.filter((template) => !overlayUi.mutedIds.has(template.id))).toLocaleString("en-GB")} routes drawn. Tap a route to highlight it.`;
+        : `${formatRouteCountLabel(view.total)}. Tap a route to highlight it.`;
     summary.append(summaryText);
   }
 
+  if (view.paged) summary.append(drawingNote(view));
   const matches = mergeOverlayMatches(checked);
   const list = document.createElement("div");
   list.className = "match-list route-stack";
@@ -1284,20 +1247,21 @@ function renderOverlayPanel(day) {
     list.append(empty);
   } else {
     for (const match of matches) {
-      list.append(renderOverlayMatchCard(day, match, checked));
+      list.append(renderOverlayMatchCard(match, checked));
     }
     const canvas = document.createElement("canvas");
     canvas.className = "route-arrows";
     canvas.setAttribute("aria-hidden", "true");
     list.append(canvas);
-    list.addEventListener("click", (event) => onOverlayStackClick(event));
+    list.addEventListener("click", onOverlayStackClick);
+    observeStack(list, () => drawOverlayRoutes(panel, day, matches, highlight, view.drawn));
   }
 
-  panel.append(head, chooser, legend, legendNote, summary, list, renderOverlayRouteList(day, checked, highlight));
+  panel.append(head, chooser, legend, legendNote, summary, list, renderRouteList(view, highlight, overlayUi));
   return panel;
 }
 
-function renderOverlayMatchCard(day, match, checked) {
+function renderOverlayMatchCard(match, checked) {
   const card = document.createElement("article");
   card.className = match.memberships.length < checked.length ? "match-card is-partial-match" : "match-card";
   card.dataset.matchId = match.id;
@@ -1354,74 +1318,6 @@ function renderOverlayMatchCard(day, match, checked) {
   return card;
 }
 
-function overlayRouteEntries(templates) {
-  const entries = [];
-  for (const template of templates) {
-    if (overlayUi.mutedIds.has(template.id)) continue;
-    let index = 0;
-    for (const picks of iteratePermutations(template.matches)) {
-      entries.push({ template, picks, index });
-      index += 1;
-    }
-  }
-  return entries;
-}
-
-function renderOverlayRouteList(day, checked, highlight) {
-  const wrap = document.createElement("div");
-  wrap.className = "route-list-block";
-  const heading = document.createElement("h3");
-  heading.textContent = "Overlay route list";
-  wrap.append(heading);
-
-  const entries = overlayRouteEntries(checked);
-  const pageCount = Math.max(1, Math.ceil(entries.length / DEFAULT_PAGE_SIZE));
-  overlayUi.page = Math.min(Math.max(1, overlayUi.page), pageCount);
-  const start = (overlayUi.page - 1) * DEFAULT_PAGE_SIZE;
-  const pageEntries = entries.slice(start, start + DEFAULT_PAGE_SIZE);
-
-  const status = document.createElement("p");
-  status.className = "hint";
-  status.textContent =
-    entries.length === 0
-      ? "No overlay routes to show."
-      : `Showing ${(start + 1).toLocaleString("en-GB")}–${Math.min(entries.length, start + DEFAULT_PAGE_SIZE).toLocaleString("en-GB")} of ${entries.length.toLocaleString("en-GB")}.`;
-  wrap.append(status);
-
-  const list = document.createElement("ol");
-  list.className = "route-text-list";
-  for (const entry of pageEntries) {
-    const selected =
-      highlight &&
-      highlight.templateId === entry.template.id &&
-      highlight.picks.every((outcome, index) => outcome === entry.picks[index]);
-    const item = document.createElement("li");
-    item.className = selected ? "is-selected-route" : "";
-    const button = document.createElement("button");
-    button.type = "button";
-    button.className = "route-text-button";
-    button.setAttribute("aria-pressed", selected ? "true" : "false");
-    const title = document.createElement("span");
-    title.className = "route-text-title";
-    const swatch = document.createElement("span");
-    swatch.className = "route-swatch";
-    swatch.style.background = overlayRouteColour(entry.index, permutationCount(entry.template.matches)).css;
-    swatch.setAttribute("aria-hidden", "true");
-    title.append(swatch, document.createTextNode(`${entry.template.name} · ${formatRouteLabel(entry.index, permutationCount(entry.template.matches))}`));
-    const text = document.createElement("span");
-    text.className = "route-text-path";
-    text.textContent = formatRouteText(entry.template.matches, entry.picks);
-    const odds = accaMoneyBlock(entry.template.matches, entry.picks, entry.template.stake);
-    odds.dataset.templateId = entry.template.id;
-    button.append(title, text, odds);
-    button.addEventListener("click", () => toggleOverlayRoute(entry.template.id, entry.picks));
-    item.append(button);
-    list.append(item);
-  }
-  wrap.append(list);
-  return wrap;
-}
-
 function legendLineStyle(templateIndex) {
   const name = templateLineStyleName(templateIndex);
   if (name === "solid") return "solid";
@@ -1429,50 +1325,33 @@ function legendLineStyle(templateIndex) {
   return "dashed";
 }
 
-function drawOverlayRoutes(panel, day) {
+function drawOverlayRoutes(panel, day, matches, highlight, entries) {
+  if (!entries.length || matches.length < 2) return;
   const stack = panel.querySelector(".route-stack");
-  const canvas = stack?.querySelector(".route-arrows");
-  if (!stack || !canvas) return;
-
-  const chosen = checkedOverlayTemplates(day);
-  const matches = mergeOverlayMatches(chosen);
-  const width = stack.clientWidth;
-  const height = stack.clientHeight;
-  const ratio = window.devicePixelRatio || 1;
-  canvas.width = Math.max(1, Math.round(width * ratio));
-  canvas.height = Math.max(1, Math.round(height * ratio));
-  canvas.style.width = `${width}px`;
-  canvas.style.height = `${height}px`;
-  const ctx = canvas.getContext("2d");
-  ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
-  ctx.clearRect(0, 0, width, height);
-  stack.routeHits = [];
-
-  if (matches.length === 0) return;
+  const ctx = prepareCanvas(stack);
+  if (!ctx) return;
   const geometry = measureOverlayGeometry(stack, matches);
   if (!geometry) return;
 
-  const highlight = overlayHighlight(day);
   const overlayIds = matches.map((match) => match.id);
   const lane = overlaySkipLane(stack, geometry);
   const pending = [];
-  for (const template of chosen) {
-    if (overlayUi.mutedIds.has(template.id)) continue;
-    const templateIndex = day.templates.findIndex((item) => item.id === template.id);
-    const routes = [...iteratePermutations(template.matches)];
-    const hopLists = routes.map((picks) => templateRouteHops(template.matches, picks));
+  day.templates.forEach((template, templateIndex) => {
+    const routes = entries.filter((entry) => entry.template.id === template.id);
+    if (!routes.length) return;
+    const hopLists = routes.map(({ picks }) => templateRouteHops(template.matches, picks));
     const slots = assignOverlaySegmentSlots(hopLists);
-    routes.forEach((picks, routeIndex) => {
+    routes.forEach(({ picks, index, total }, i) => {
       pending.push({
         templateId: template.id,
         templateIndex,
-        routeIndex,
-        routeCount: routes.length,
+        routeIndex: index,
+        routeCount: total,
         picks,
-        segments: slots[routeIndex],
+        segments: slots[i],
       });
     });
-  }
+  });
 
   const skipLists = pending.flatMap((route) =>
     (route.segments ?? []).map((segment) => skippedOverlayMatchIds(overlayIds, segment.fromMatchId, segment.toMatchId)),
@@ -1504,15 +1383,15 @@ function drawOverlayRoutes(panel, day) {
     ctx.lineCap = "round";
     ctx.lineJoin = "round";
     ctx.setLineDash(templateLineDash(route.templateIndex));
+    ctx.beginPath();
     for (const hop of route.hops) {
       const points = hop.points ?? [hop.from, hop.to];
-      ctx.beginPath();
       ctx.moveTo(points[0].x, points[0].y);
       for (let index = 1; index < points.length; index += 1) {
         ctx.lineTo(points[index].x, points[index].y);
       }
-      ctx.stroke();
     }
+    ctx.stroke();
     stack.routeHits.push({
       templateId: route.templateId,
       picks: route.picks,
@@ -1592,11 +1471,11 @@ function overlayDrawnHops(segments, geometry, overlayIds, laneXs, skipCursor) {
     if (!fromBox || !toBox) return;
     const inset = Math.min(10, (fromBox.right - fromBox.left) * 0.18);
     const from = {
-      x: spreadSlots(segment.count, fromBox.left + inset, fromBox.right - inset)[segment.slot],
+      x: slotPosition(segment.slot, segment.count, fromBox.left + inset, fromBox.right - inset),
       y: fromBox.bottom,
     };
     const to = {
-      x: spreadSlots(segment.count, toBox.left + inset, toBox.right - inset)[segment.slot],
+      x: slotPosition(segment.slot, segment.count, toBox.left + inset, toBox.right - inset),
       y: toBox.top,
     };
     const skippedIds = skippedOverlayMatchIds(overlayIds, segment.fromMatchId, segment.toMatchId);
@@ -1651,11 +1530,9 @@ function onOverlayStackClick(event) {
   toggleOverlayRoute(best.templateId, best.picks);
 }
 
-function renderSticky(day) {
-  const template = getTemplate(day, day.activeTemplateId);
-  const analysis = analysePairLimits(template.matches);
-  els.stickyCount.textContent = permutationCount(template.matches).toLocaleString("en-GB");
-  els.stickyPairs.textContent = analysis.pairCount.toLocaleString("en-GB");
+function renderSticky(template, analysis) {
+  els.stickyCount.textContent = formatCount(permutationCount(template.matches));
+  els.stickyPairs.textContent = formatCount(analysis.pairCount);
 }
 
 function startEdit(match) {
@@ -1700,7 +1577,7 @@ els.datePicker.addEventListener("change", () => {
   overlayUi.checkedIds = null;
   overlayUi.mutedIds.clear();
   overlayUi.highlight = null;
-  overlayUi.page = 1;
+  overlayUi.routePage = 1;
   resetForm();
   render();
 });
@@ -1751,7 +1628,7 @@ els.loadSample.addEventListener("click", () => {
   overlayUi.checkedIds = null;
   overlayUi.mutedIds.clear();
   overlayUi.highlight = null;
-  overlayUi.page = 1;
+  overlayUi.routePage = 1;
   updateDay(createSampleDay());
 });
 
@@ -1770,6 +1647,6 @@ if (!state.selectedDate) {
   state.selectedDate = toIsoDate();
 }
 
-window.addEventListener("resize", scheduleRouteDraw);
+sideBySide.addEventListener("change", render);
 
 render();

@@ -1,9 +1,17 @@
-import { enabledOutcomes, iteratePermutations, permutationCount } from "./permutations.js?v=fr1";
+import {
+  enabledOutcomes,
+  formatCount,
+  pageBounds,
+  permutationAt,
+  permutationCount,
+  permutationIndex,
+} from "./permutations.js?v=fr2";
 
-function samePicks(left, right) {
-  if (!Array.isArray(left) || !Array.isArray(right) || left.length !== right.length) return false;
-  return left.every((outcome, index) => outcome === right[index]);
-}
+export { permutationAt, permutationIndex };
+
+// Keep the five-match sample (243 routes) intact. Larger drawings follow
+// the route list, so a saved day can never create millions of canvas paths.
+export const MAX_DRAWN_ROUTES = 250;
 
 /**
  * True when picks choose one still-on outcome from every match, in match order.
@@ -18,37 +26,49 @@ export function routeIsValid(matches, picks) {
 }
 
 /**
- * The permutation at a 0-based index, or null when that index is out of range.
- * @param {Array<{ outcomes: Record<string, boolean> }>} matches
- * @param {number} index
- * @returns {string[] | null}
+ * List routes in rounds so an overlay page compares the same route numbers
+ * across templates. Skip whole rounds up to each template's last route.
  */
-export function permutationAt(matches, index) {
-  const total = permutationCount(matches);
-  const safeIndex = Number(index);
-  if (!Number.isInteger(safeIndex) || safeIndex < 0 || safeIndex >= total) return null;
-
-  let cursor = 0;
-  for (const picks of iteratePermutations(matches)) {
-    if (cursor === safeIndex) return picks;
-    cursor += 1;
+function routeEntries(sources, offset, limit) {
+  let active = sources.filter((source) => source.total > 0);
+  let index = 0;
+  while (active.length && offset >= active.length) {
+    const end = active.reduce((min, source) => Math.min(min, source.total), Infinity);
+    const rounds = Math.min(end - index, Math.floor(offset / active.length));
+    offset -= rounds * active.length;
+    index += rounds;
+    active = active.filter((source) => source.total > index);
   }
-  return null;
+
+  const entries = [];
+  while (active.length && entries.length < limit) {
+    for (const { template, total } of active.slice(offset)) {
+      entries.push({ template, total, index, picks: permutationAt(template.matches, index) });
+      if (entries.length === limit) break;
+    }
+    offset = 0;
+    index += 1;
+    active = active.filter((source) => source.total > index);
+  }
+  return entries;
 }
 
-/**
- * 0-based index of a permutation, or -1 when it is not in the current list.
- * @param {Array<{ outcomes: Record<string, boolean> }>} matches
- * @param {string[] | null | undefined} picks
- */
-export function permutationIndex(matches, picks) {
-  if (!routeIsValid(matches, picks)) return -1;
-  let cursor = 0;
-  for (const current of iteratePermutations(matches)) {
-    if (samePicks(current, picks)) return cursor;
-    cursor += 1;
+/** One bounded set of routes shared by the list, drawing and hit testing. */
+export function routeView(templates, page, highlight) {
+  const sources = templates.map((template) => ({ template, total: permutationCount(template.matches) }));
+  const total = sources.reduce((sum, source) => sum + source.total, 0);
+  const bounds = pageBounds(total, page);
+  const offset = Math.max(0, bounds.start - 1);
+  const paged = total > MAX_DRAWN_ROUTES;
+  const drawn = routeEntries(sources, paged ? offset : 0, paged ? bounds.pageSize : total);
+  const items = paged ? [...drawn] : drawn.slice(offset, bounds.end);
+  if (paged && highlight?.picks) {
+    const source = sources.find(({ template }) => template.id === highlight.templateId);
+    if (source && !drawn.some((entry) => entry.template === source.template && entry.index === highlight.index)) {
+      drawn.push({ ...source, index: highlight.index, picks: highlight.picks });
+    }
   }
-  return -1;
+  return { ...bounds, paged, items, drawn };
 }
 
 /**
@@ -94,18 +114,18 @@ export function resolveRoute(matches, storedPicks) {
 
 export function formatRouteLabel(index, total) {
   if (total <= 0 || index < 0) return "No route";
-  return `Route ${(index + 1).toLocaleString("en-GB")} of ${total.toLocaleString("en-GB")}`;
+  return `Route ${formatCount(index + 1)} of ${formatCount(total)}`;
 }
 
 export function formatRouteCountLabel(total) {
   if (total <= 0) return "No routes";
   if (total === 1) return "1 route";
-  return `${total.toLocaleString("en-GB")} routes`;
+  return `${formatCount(total)} routes`;
 }
 
 /**
  * Keep a highlighted permutation when it still exists. Otherwise clear the
- * highlight so the default view can show every route with none selected.
+ * highlight so the current view has no route selected.
  * @param {Array<{ outcomes: Record<string, boolean> }>} matches
  * @param {string[] | null | undefined} storedPicks
  */
@@ -140,21 +160,28 @@ export function routeColour(index, total) {
   };
 }
 
-/**
- * Evenly spaced positions inside a span. A single slot sits in the middle.
- * @param {number} count
- * @param {number} start
- * @param {number} end
- */
+/** Compute just the requested slot, even when many routes share a hop. */
+export function slotPosition(slot, count, start, end) {
+  return Math.min(start, end) + ((slot + 0.5) / count) * Math.abs(end - start);
+}
+
 export function spreadSlots(count, start, end) {
   const slots = Math.max(0, Math.floor(Number(count) || 0));
   const from = Number(start);
   const to = Number(end);
-  if (slots === 0 || !Number.isFinite(from) || !Number.isFinite(to)) return [];
-  if (slots === 1 || to === from) return Array.from({ length: slots }, () => (from + to) / 2);
-  const low = Math.min(from, to);
-  const high = Math.max(from, to);
-  return Array.from({ length: slots }, (_, slot) => low + ((slot + 0.5) / slots) * (high - low));
+  if (!Number.isFinite(slots) || !Number.isFinite(from) || !Number.isFinite(to)) return [];
+  return Array.from({ length: slots }, (_, slot) => slotPosition(slot, slots, from, to));
+}
+
+/** Number the occurrences of each key in input order, then fill the group sizes. */
+export function groupSlots(keys) {
+  const counts = new Map();
+  const slots = keys.map((key) => {
+    const slot = counts.get(key) ?? 0;
+    counts.set(key, slot + 1);
+    return slot;
+  });
+  return slots.map((slot, i) => ({ slot, count: counts.get(keys[i]) }));
 }
 
 /**
@@ -165,31 +192,16 @@ export function spreadSlots(count, start, end) {
 export function assignSegmentSlots(routes) {
   const list = Array.isArray(routes) ? routes : [];
   const hopCount = Math.max(0, (list[0]?.length ?? 0) - 1);
-  const groups = Array.from({ length: hopCount }, () => new Map());
-
-  list.forEach((picks, routeIndex) => {
-    for (let hop = 0; hop < hopCount; hop += 1) {
-      const key = `${picks[hop]}>${picks[hop + 1]}`;
-      if (!groups[hop].has(key)) groups[hop].set(key, []);
-      groups[hop].get(key).push(routeIndex);
-    }
-  });
-
-  return list.map((picks, routeIndex) => {
-    const segments = [];
-    for (let hop = 0; hop < hopCount; hop += 1) {
-      const from = picks[hop];
-      const to = picks[hop + 1];
-      const members = groups[hop].get(`${from}>${to}`) ?? [routeIndex];
-      segments.push({
-        from,
-        to,
-        slot: members.indexOf(routeIndex),
-        count: members.length,
-      });
-    }
-    return segments;
-  });
+  const groups = Array.from({ length: hopCount }, (_, hop) =>
+    groupSlots(list.map((picks) => `${picks[hop]}>${picks[hop + 1]}`)),
+  );
+  return list.map((picks, i) =>
+    groups.map((slots, hop) => ({
+      from: picks[hop],
+      to: picks[hop + 1],
+      ...slots[i],
+    })),
+  );
 }
 
 /**

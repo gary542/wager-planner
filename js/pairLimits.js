@@ -1,4 +1,4 @@
-import { enabledOutcomes, permutationCount } from "./permutations.js?v=fr1";
+import { enabledOutcomes, permutationCount } from "./permutations.js?v=fr2";
 
 /** A pair is marked when it appears in more than this many permutations. Exactly this many is allowed. */
 export const PAIR_REPEAT_LIMIT = 3;
@@ -49,14 +49,16 @@ function pairSort(a, b) {
  */
 export function findOverLimitPairs(matches, limit = PAIR_REPEAT_LIMIT) {
   const pairs = [];
-  if (!matches || permutationCount(matches) === 0) return pairs;
+  const total = permutationCount(matches);
+  if (total === 0) return pairs;
+  const choices = matches.map(enabledOutcomes);
 
   for (let i = 0; i < matches.length; i += 1) {
-    const outcomesI = enabledOutcomes(matches[i]);
+    const outcomesI = choices[i];
     for (let j = i + 1; j < matches.length; j += 1) {
-      const count = pairPermutationCount(matches, i, j);
+      const outcomesJ = choices[j];
+      const count = total / (outcomesI.length * outcomesJ.length);
       if (count <= limit) continue;
-      const outcomesJ = enabledOutcomes(matches[j]);
       for (const outcomeA of outcomesI) {
         for (const outcomeB of outcomesJ) {
           pairs.push({

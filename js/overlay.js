@@ -1,6 +1,6 @@
-import { sortMatches } from "./model.js?v=fr1";
-import { permutationCount } from "./permutations.js?v=fr1";
-import { permutationIndex, routeColour, routeIsValid, spreadSlots } from "./routes.js?v=fr1";
+import { sortMatches } from "./model.js?v=fr2";
+import { permutationCount } from "./permutations.js?v=fr2";
+import { groupSlots, permutationIndex, routeColour, routeIsValid, slotPosition } from "./routes.js?v=fr2";
 
 /**
  * Union of the matches in the chosen templates, in kick-off order.
@@ -70,27 +70,12 @@ export function templateRouteHops(matches, picks) {
  */
 export function assignOverlaySegmentSlots(hopLists) {
   const lists = Array.isArray(hopLists) ? hopLists : [];
-  const groups = new Map();
-
-  lists.forEach((hops, routeIndex) => {
-    hops.forEach((hop, hopIndex) => {
-      const key = `${hopIndex}:${hop.fromMatchId}:${hop.from}>${hop.toMatchId}:${hop.to}`;
-      if (!groups.has(key)) groups.set(key, []);
-      groups.get(key).push(routeIndex);
-    });
-  });
-
-  return lists.map((hops, routeIndex) =>
-    hops.map((hop, hopIndex) => {
-      const key = `${hopIndex}:${hop.fromMatchId}:${hop.from}>${hop.toMatchId}:${hop.to}`;
-      const members = groups.get(key) ?? [routeIndex];
-      return {
-        ...hop,
-        slot: members.indexOf(routeIndex),
-        count: members.length,
-      };
-    }),
+  const keys = lists.flatMap((hops) =>
+    hops.map((hop, i) => `${i}:${hop.fromMatchId}:${hop.from}>${hop.toMatchId}:${hop.to}`),
   );
+  const slots = groupSlots(keys);
+  let cursor = 0;
+  return lists.map((hops) => hops.map((hop) => ({ ...hop, ...slots[cursor++] })));
 }
 
 const TEMPLATE_DASHES = [[], [9, 6], [2, 5], [11, 4, 2, 4], [1, 4], [13, 4, 3, 4]];
@@ -185,21 +170,10 @@ export function overlayHopPoints(from, to, skippedRows, laneX, corridor = {}) {
  */
 export function assignSkipLaneSlots(skippedLists, laneLeft, laneRight) {
   const lists = Array.isArray(skippedLists) ? skippedLists : [];
-  const groups = new Map();
-  lists.forEach((ids, index) => {
-    if (!ids || ids.length === 0) return;
-    const key = ids.join("|");
-    if (!groups.has(key)) groups.set(key, []);
-    groups.get(key).push(index);
-  });
-
-  return lists.map((ids, index) => {
-    if (!ids || ids.length === 0) return null;
-    const members = groups.get(ids.join("|")) ?? [index];
-    const slot = members.indexOf(index);
-    const xs = spreadSlots(members.length, laneLeft, laneRight);
-    return xs[slot] ?? (Number(laneLeft) + Number(laneRight)) / 2;
-  });
+  const slots = groupSlots(lists.map((ids) => ids?.join("|")));
+  return slots.map(({ slot, count }, i) =>
+    lists[i]?.length ? slotPosition(slot, count, laneLeft, laneRight) : null,
+  );
 }
 
 /**

@@ -1,7 +1,7 @@
-import { createId, createMatch, defaultOutcomes, sortMatches } from "./model.js?v=fr1";
-import { normaliseOdds } from "./odds.js?v=fr1";
-import { OUTCOMES } from "./permutations.js?v=fr1";
-import { analysePairLimits } from "./pairLimits.js?v=fr1";
+import { createId, createMatch, defaultOutcomes, sortMatches } from "./model.js?v=fr2";
+import { normaliseOdds, storedOddsValue } from "./odds.js?v=fr2";
+import { OUTCOMES } from "./permutations.js?v=fr2";
+import { analysePairLimits } from "./pairLimits.js?v=fr2";
 
 export function templateName(index) {
   return `Template ${index + 1}`;
@@ -200,27 +200,21 @@ export function toggleTemplateOutcome(day, templateId, matchId, outcome) {
  * in every template and in the unused pool. On/off choices stay per template.
  */
 export function updateMatchOdds(day, matchId, outcome, raw) {
-  return normaliseTemplatesDay(
-    mapMatchCopies(day, matchId, (match) =>
-      createMatch({
-        ...match,
-        odds: {
-          ...match.odds,
-          [outcome]: String(raw ?? "").trim(),
-        },
-      }),
-    ),
-  );
+  const value = storedOddsValue(raw);
+  return mapMatchCopies(day, matchId, (match) => ({
+    ...match,
+    odds: { ...match.odds, [outcome]: value },
+  }));
 }
 
 /** Stake belongs to one template and applies to every acca line in it. */
 export function updateTemplateStake(day, templateId, raw) {
-  return normaliseTemplatesDay({
+  return {
     ...day,
     templates: day.templates.map((template) =>
       template.id === templateId ? { ...template, stake: String(raw ?? "").trim() } : template,
     ),
-  });
+  };
 }
 
 export function addMatchToTemplate(day, templateId, matchInput) {
@@ -303,9 +297,8 @@ export function templateHasOverLimitMatch(template) {
   );
 }
 
-export function matchInOverLimitPairs(template, matchId) {
+export function matchInOverLimitPairs(template, matchId, analysis = analysePairLimits(template.matches)) {
   const index = template.matches.findIndex((match) => match.id === matchId);
   if (index < 0) return false;
-  const analysis = analysePairLimits(template.matches);
   return ["W", "D", "L"].some((outcome) => analysis.markedKeys.has(`${index}:${outcome}`));
 }
