@@ -5,10 +5,50 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="color-scheme" content="light" />
     <title>Wager planner · Stage 6</title>
-    <link rel="icon" href="favicon.svg?v=fr1" type="image/svg+xml" />
-    <link rel="stylesheet" href="css/styles.css?v=fr1" />
+    <link rel="icon" href="favicon.svg?v=fr4" type="image/svg+xml" />
+    <link rel="stylesheet" href="css/styles.css?v=fr4" />
+    <script type="module" src="js/app.js?v=fr4"></script>
+    <link rel="modulepreload" href="js/dates.js?v=fr4" />
+    <link rel="modulepreload" href="js/model.js?v=fr4" />
+    <link rel="modulepreload" href="js/odds.js?v=fr4" />
+    <link rel="modulepreload" href="js/overlay.js?v=fr4" />
+    <link rel="modulepreload" href="js/overlayDrawing.js?v=fr4" />
+    <link rel="modulepreload" href="js/pairLimits.js?v=fr4" />
+    <link rel="modulepreload" href="js/permutations.js?v=fr4" />
+    <link rel="modulepreload" href="js/routes.js?v=fr4" />
+    <link rel="modulepreload" href="js/session.js?v=fr4" />
+    <link rel="modulepreload" href="js/storage.js?v=fr4" />
+    <link rel="modulepreload" href="js/templates.js?v=fr4" />
+    <link rel="modulepreload" href="js/unusedOutcomes.js?v=fr4" />
   </head>
   <body>
+    <section id="gate" aria-labelledby="login-title">
+      <form id="login" class="access-card" method="post">
+        <div class="access-mark" aria-hidden="true">WDL</div>
+        <h1 id="login-title">Wager planner</h1>
+        <p class="hint" id="login-note">Enter your six-digit passcode to continue.</p>
+        <label for="passcode">Passcode</label>
+        <input class="pin" type="password" id="passcode" inputmode="numeric" autocomplete="current-password"
+          pattern="[0-9]{6}" minlength="6" maxlength="6" required aria-describedby="login-note login-error" />
+        <p id="login-error" class="form-error" role="alert" hidden></p>
+        <button class="btn btn-primary" id="login-submit" disabled>Log in</button>
+        <noscript>Enable JavaScript to open the planner.</noscript>
+      </form>
+    </section>
+
+    <div id="planner" hidden>
+    <div class="session-bar">
+      <div class="session-row">
+        <span id="save-status" role="status">Saved</span>
+        <button class="btn btn-ghost" id="change-code">Change passcode</button>
+        <button class="btn btn-secondary" id="logout">Log out</button>
+      </div>
+      <div id="save-warning" class="session-row" role="alert" hidden>
+        <span id="save-message"></span>
+        <button class="btn btn-secondary" id="retry-save">Retry</button>
+        <button class="btn btn-ghost" id="save-copy">Download copy</button>
+      </div>
+    </div>
     <a class="skip-link" href="#templates">Skip to templates</a>
 
     <header class="app-header">
@@ -18,10 +58,10 @@
         Matches for the wagering day in W/D/L. Tap an outcome to turn it off and drop it from the permutations.
         Type the odds under each outcome as fractions. Each permutation adds those odds, and a stake shows what each acca returns.
         Each template lists outcomes switched off while another outcome of the same match is still on.
-        Coloured lines show every current permutation's route from one W/D/L box to the next.
+        Coloured lines connect W/D/L boxes. Large individual templates show one page of routes at a time.
         Outcomes that share more than 3 permutations with another match are marked.
         Exchange a match for an unused one to make another template.
-        Overlay lays chosen templates on one W/D/L stack so their routes can be compared.
+        Save a snapshot before editing. Overlay compares all combinations from your snapshots and live templates.
       </p>
     </header>
 
@@ -99,14 +139,31 @@
     </main>
 
     <footer class="app-footer">
-      <p>Saved in this browser only. No ads, no analytics, no live fixture feed.</p>
+      <p>Saved on this site. No ads, no analytics, no live fixture feed.</p>
     </footer>
 
     <div class="sticky-count" aria-live="polite">
       <span>Permutations <strong id="sticky-count">0</strong></span>
-      <span>Over-limit pairs <strong id="sticky-pairs">0</strong></span>
+      <span><span id="sticky-secondary-label">Over-limit pairs</span> <strong id="sticky-pairs">0</strong></span>
+    </div>
     </div>
 
-    <script type="module" src="js/app.js?v=fr1"></script>
+    <dialog id="code-dialog" class="access-card">
+      <form id="code-form" method="post">
+        <h2>Change passcode</h2>
+        <p class="hint">Use six digits. Your saved planner will stay as it is.</p>
+        <label for="current-code">Current passcode</label>
+        <input id="current-code" class="pin" type="password" autocomplete="current-password" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" required />
+        <label for="new-code">New passcode</label>
+        <input id="new-code" class="pin" type="password" autocomplete="new-password" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" required />
+        <label for="confirm-code">Repeat new passcode</label>
+        <input id="confirm-code" class="pin" type="password" autocomplete="new-password" inputmode="numeric" pattern="[0-9]{6}" maxlength="6" required />
+        <p id="code-error" class="form-error" role="alert" hidden></p>
+        <div class="form-actions">
+          <button class="btn btn-primary">Save passcode</button>
+          <button type="button" class="btn btn-ghost" id="cancel-code">Cancel</button>
+        </div>
+      </form>
+    </dialog>
   </body>
 </html>

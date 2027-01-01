@@ -8,6 +8,7 @@ export const OUTCOME_LABELS = Object.freeze({
 });
 
 export const DEFAULT_PAGE_SIZE = 50;
+export const formatCount = new Intl.NumberFormat("en-GB").format;
 
 /**
  * Outcomes still switched on for a match, in W/D/L order.
@@ -74,41 +75,64 @@ export function* iteratePermutations(matches) {
   }
 }
 
-/**
- * One page of permutations. Pages are 1-based.
- * @param {Array<{ outcomes: Record<string, boolean> }>} matches
- * @param {number} page
- * @param {number} [pageSize]
- */
-export function getPermutationPage(matches, page, pageSize = DEFAULT_PAGE_SIZE) {
-  const total = permutationCount(matches);
-  const size = Math.max(1, Number(pageSize) || DEFAULT_PAGE_SIZE);
-  const pageCount = total === 0 ? 0 : Math.ceil(total / size);
-  const safePage = pageCount === 0 ? 1 : Math.min(Math.max(1, Number(page) || 1), pageCount);
-  const start = (safePage - 1) * size;
-  const end = start + size;
-  const items = [];
-
-  if (total > 0) {
-    let index = 0;
-    for (const permutation of iteratePermutations(matches)) {
-      if (index >= start && index < end) {
-        items.push(permutation);
-      }
-      index += 1;
-      if (index >= end) break;
-    }
+// Treat the choices like digits with a different base at each match.
+// The last match advances fastest, exactly as in iteratePermutations.
+function picksAt(choices, index) {
+  if (!Number.isInteger(index) || index < 0 || !choices.length) return null;
+  const picks = Array(choices.length);
+  for (let i = choices.length - 1; i >= 0; i -= 1) {
+    const options = choices[i];
+    if (!options.length) return null;
+    picks[i] = options[index % options.length];
+    index = Math.floor(index / options.length);
   }
+  return index === 0 ? picks : null;
+}
 
+/** The permutation at a 0-based index, or null when out of range. */
+export function permutationAt(matches, index) {
+  return picksAt((matches ?? []).map(enabledOutcomes), Number(index));
+}
+
+/** The 0-based index of a valid permutation, or -1. */
+export function permutationIndex(matches, picks) {
+  if (!matches?.length || !Array.isArray(picks) || picks.length !== matches.length) return -1;
+  let index = 0;
+  for (let i = 0; i < matches.length; i += 1) {
+    const options = enabledOutcomes(matches[i]);
+    const digit = options.indexOf(picks[i]);
+    if (digit < 0) return -1;
+    index = index * options.length + digit;
+  }
+  return index;
+}
+
+/** Pages and the displayed start/end positions are 1-based. */
+export function pageBounds(total, page, pageSize = DEFAULT_PAGE_SIZE) {
+  const size = Number.isFinite(Number(pageSize))
+    ? Math.max(1, Math.floor(Number(pageSize) || DEFAULT_PAGE_SIZE))
+    : DEFAULT_PAGE_SIZE;
+  const pageCount = Math.ceil(total / size);
+  const safePage = Math.max(1, Math.min(Math.floor(Number(page) || 1), pageCount));
   return {
     total,
     page: safePage,
     pageSize: size,
     pageCount,
-    start: total === 0 ? 0 : start + 1,
-    end: total === 0 ? 0 : start + items.length,
-    items,
+    start: total === 0 ? 0 : (safePage - 1) * size + 1,
+    end: Math.min(total, safePage * size),
   };
+}
+
+export function getPermutationPage(matches, page, pageSize = DEFAULT_PAGE_SIZE) {
+  const bounds = pageBounds(permutationCount(matches), page, pageSize);
+  const choices = (matches ?? []).map(enabledOutcomes);
+  const items = [];
+  const offset = Math.max(0, bounds.start - 1);
+  for (let i = 0; i < bounds.pageSize && offset + i < bounds.total; i += 1) {
+    items.push(picksAt(choices, offset + i));
+  }
+  return { ...bounds, items };
 }
 
 /**
@@ -130,5 +154,5 @@ export function permutationExplanation(matches) {
   const parts = matches.map((match) => enabledOutcomes(match).length);
   const product = parts.join(" × ");
   const count = permutationCount(matches);
-  return `The count is the product of the outcomes still switched on for each match: ${product} = ${count.toLocaleString("en-GB")}. Turned-off outcomes are left out of every permutation.`;
+  return `The count is the product of the outcomes still switched on for each match: ${product} = ${formatCount(count)}. Turned-off outcomes are left out of every permutation.`;
 }

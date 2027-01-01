@@ -1,4 +1,4 @@
-import { OUTCOMES } from "./permutations.js?v=fr1";
+import { OUTCOMES, enabledOutcomes, permutationCount } from "./permutations.js?v=fr4";
 
 export function defaultOdds() {
   return { W: "", D: "", L: "" };
@@ -151,24 +151,20 @@ export function displayOdds(raw) {
   return formatFractionalOdds(parsed);
 }
 
+const twoDecimals = new Intl.NumberFormat("en-GB", {
+  minimumFractionDigits: 2,
+  maximumFractionDigits: 2,
+});
+
 export function formatOdds(value) {
-  return value.toLocaleString("en-GB", {
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
-  });
+  return twoDecimals.format(value);
 }
 
-/**
- * Add the odds of the outcomes in one permutation.
- * A blank or invalid price makes the total incomplete; it is never treated as zero.
- *
- * @param {Array<{ odds?: Record<string, string> }>} matches
- * @param {string[]} picks
- */
-export function permutationOddsTotal(matches, picks) {
+/** Parse each pick once for both returns, recording any missing prices. */
+function lineOdds(matches, picks) {
   let sum = 0;
+  let product = 1;
   const missing = [];
-
   picks.forEach((outcome, index) => {
     const parsed = parseOdds(matches[index]?.odds?.[outcome]);
     if (parsed == null) {
@@ -176,37 +172,20 @@ export function permutationOddsTotal(matches, picks) {
       return;
     }
     sum += parsed;
-  });
-
-  return {
-    complete: missing.length === 0 && picks.length > 0,
-    sum: missing.length === 0 && picks.length > 0 ? sum : null,
-    missing,
-  };
-}
-
-/**
- * Multiply the decimal odds of the outcomes in one permutation.
- * A blank or invalid price makes the product incomplete.
- */
-export function permutationOddsProduct(matches, picks) {
-  let product = 1;
-  const missing = [];
-
-  picks.forEach((outcome, index) => {
-    const parsed = parseOdds(matches[index]?.odds?.[outcome]);
-    if (parsed == null) {
-      missing.push({ matchIndex: index, outcome });
-      return;
-    }
     product *= parsed;
   });
+  const complete = missing.length === 0 && picks.length > 0;
+  return { complete, sum: complete ? sum : null, product: complete ? product : null, missing };
+}
 
-  return {
-    complete: missing.length === 0 && picks.length > 0,
-    product: missing.length === 0 && picks.length > 0 ? product : null,
-    missing,
-  };
+export function permutationOddsTotal(matches, picks) {
+  const { complete, sum, missing } = lineOdds(matches, picks);
+  return { complete, sum, missing };
+}
+
+export function permutationOddsProduct(matches, picks) {
+  const { complete, product, missing } = lineOdds(matches, picks);
+  return { complete, product, missing };
 }
 
 /**
@@ -231,11 +210,7 @@ export function formatAddedOddsFraction(sum) {
       return `${numerator}/${denominator}`;
     }
   }
-  const rounded = profit.toLocaleString("en-GB", {
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
-  });
-  return `${rounded}/1`;
+  return `${formatOdds(profit)}/1`;
 }
 
 export function formatPermutationOdds(total) {
@@ -257,10 +232,7 @@ export function parseStake(raw) {
 }
 
 export function formatPounds(value) {
-  return `£${value.toLocaleString("en-GB", {
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
-  })}`;
+  return `£${formatOdds(value)}`;
 }
 
 /**
@@ -270,21 +242,45 @@ export function formatPounds(value) {
  * Either figure is incomplete when the stake is empty or any odds are blank.
  */
 export function permutationReturns(matches, picks, stakeRaw) {
-  const total = permutationOddsTotal(matches, picks);
-  const product = permutationOddsProduct(matches, picks);
+  const { sum, product, complete: oddsComplete } = lineOdds(matches, picks);
   const stake = parseStake(stakeRaw);
-  const oddsComplete = total.complete && product.complete;
   const complete = oddsComplete && stake != null;
 
   return {
     complete,
     oddsComplete,
     stake,
-    addedOdds: total.sum,
-    bookmakerOdds: product.product,
-    addedReturn: complete ? stake * total.sum : null,
-    bookmakerReturn: complete ? stake * product.product : null,
+    addedOdds: sum,
+    bookmakerOdds: product,
+    addedReturn: complete ? stake * sum : null,
+    bookmakerReturn: complete ? stake * product : null,
   };
+}
+
+/** Aggregate every acca without enumerating the Cartesian product. */
+export function templateReturns(matches, stakeRaw) {
+  const stake = parseStake(stakeRaw);
+  const count = permutationCount(matches);
+  const outlay = stake == null ? null : stake * count;
+  const incomplete = { outlay, addedReturn: null, bookmakerReturn: null };
+  if (stake == null || count === 0) return incomplete;
+
+  let added = 0;
+  let bookmaker = 1;
+  for (const match of matches) {
+    const outcomes = enabledOutcomes(match);
+    let sum = 0;
+    for (const outcome of outcomes) {
+      const odds = parseOdds(match.odds?.[outcome]);
+      if (odds == null) return incomplete;
+      sum += odds;
+    }
+    // Each price appears once for every combination of the other matches.
+    added += sum * (count / outcomes.length);
+    // Expanding the product of the sums gives exactly the individual accas.
+    bookmaker *= sum;
+  }
+  return { outlay, addedReturn: stake * added, bookmakerReturn: stake * bookmaker };
 }
 
 export function formatAddedReturn(result) {
@@ -298,8 +294,8 @@ export function formatBookmakerReturn(result) {
 }
 
 export function formatAccaMoney(matches, picks, stakeRaw) {
-  const total = permutationOddsTotal(matches, picks);
   const result = permutationReturns(matches, picks, stakeRaw);
+  const total = { complete: result.oddsComplete, sum: result.addedOdds };
   return {
     complete: result.complete,
     oddsComplete: result.oddsComplete,

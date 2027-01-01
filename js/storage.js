@@ -1,6 +1,6 @@
-import { toIsoDate, isIsoDate } from "./dates.js?v=fr1";
-import { createSampleDay, createSampleUnusedMatches } from "./model.js?v=fr1";
-import { emptyTemplatesDay, migrateDay } from "./templates.js?v=fr1";
+import { toIsoDate, isIsoDate } from "./dates.js?v=fr4";
+import { createSampleDay, createSampleUnusedMatches } from "./model.js?v=fr4";
+import { emptyTemplatesDay, migrateDay } from "./templates.js?v=fr4";
 
 export const STORAGE_KEY = "gary-wager-planner:v1";
 export const STORAGE_VERSION = 3;
@@ -37,12 +37,17 @@ function migrateStoredDay(day) {
  */
 export function loadState(storage) {
   const parsed = readRaw(storage);
+  const state = restoreState(parsed);
+  if (parsed?.version !== STORAGE_VERSION) saveState(storage, state);
+  return state;
+}
+
+export function restoreState(parsed) {
   const today = toIsoDate();
 
   if (!parsed || (parsed.version !== 1 && parsed.version !== 2 && parsed.version !== 3) || typeof parsed.days !== "object" || parsed.days === null) {
     const state = defaultState();
     state.days[today] = migrateStoredDay(createSampleDay());
-    saveState(storage, state);
     return state;
   }
 
@@ -58,10 +63,6 @@ export function loadState(storage) {
     selectedDate: isIsoDate(parsed.selectedDate) ? parsed.selectedDate : today,
     days,
   };
-
-  if (parsed.version !== STORAGE_VERSION) {
-    saveState(storage, state);
-  }
 
   return state;
 }

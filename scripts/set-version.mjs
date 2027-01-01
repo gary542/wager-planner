@@ -3,7 +3,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 /** Bump this token on each release, then run `npm run set-version`. */
-export const TOKEN = "fr1";
+export const TOKEN = "fr4";
 
 const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 

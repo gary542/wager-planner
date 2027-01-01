@@ -1,5 +1,12 @@
 <IfModule mod_headers.c>
+  Header always set X-Content-Type-Options "nosniff"
+  Header always set X-Frame-Options "DENY"
   <FilesMatch "\.(html|js|css)$">
     Header set Cache-Control "no-cache"
   </FilesMatch>
+</IfModule>
+<IfModule mod_authz_core.c>
+  <Files "setup.php">
+    Require all denied
+  </Files>
 </IfModule>

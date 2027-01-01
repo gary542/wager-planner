@@ -1,21 +1,23 @@
-import { formatWageringDay, toIsoDate } from "./dates.js?v=fr1";
-import { createMatch, createSampleDay, sortMatches, validateMatchInput } from "./model.js?v=fr1";
+import { formatWageringDay, toIsoDate } from "./dates.js?v=fr4";
+import { createMatch, createSampleDay, validateMatchInput } from "./model.js?v=fr4";
 import {
   DEFAULT_PAGE_SIZE,
   OUTCOME_LABELS,
   OUTCOMES,
+  formatCount,
   getPermutationPage,
-  iteratePermutations,
+  pageBounds,
   permutationCount,
   permutationExplanation,
-} from "./permutations.js?v=fr1";
+} from "./permutations.js?v=fr4";
 import {
   PAIR_REPEAT_LIMIT,
   analysePairLimits,
   outcomeKey,
   permutationRowMarks,
-} from "./pairLimits.js?v=fr1";
-import { getDay, loadState, saveState, setDay } from "./storage.js?v=fr1";
+} from "./pairLimits.js?v=fr4";
+import { openPlanner } from "./session.js?v=fr4";
+import { setDay } from "./storage.js?v=fr4";
 import {
   addMatchToTemplate,
   addUnusedMatch,
@@ -24,61 +26,64 @@ import {
   getTemplate,
   matchInOverLimitPairs,
   removeMatchFromDay,
+  snapshotTemplate,
   toggleTemplateOutcome,
   unusedMatchesForDay,
   updateMatchDetails,
   updateMatchOdds,
-  updateTemplateMatches,
   updateTemplateStake,
-} from "./templates.js?v=fr1";
+} from "./templates.js?v=fr4";
 import {
   displayOdds,
-  formatAddedReturn,
-  formatBookmakerReturn,
-  formatPermutationOdds,
+  formatAccaMoney,
   formatPounds,
   parseOdds,
-  parseStake,
-  permutationOddsTotal,
-  permutationReturns,
-  storedOddsValue,
-} from "./odds.js?v=fr1";
-import { unusedOutcomesForTemplate } from "./unusedOutcomes.js?v=fr1";
+  templateReturns,
+} from "./odds.js?v=fr4";
+import { unusedOutcomesForTemplate } from "./unusedOutcomes.js?v=fr4";
 import {
   assignSegmentSlots,
+  distanceToSegment,
   formatRouteCountLabel,
   formatRouteLabel,
   formatRouteText,
   permutationAt,
   resolveHighlight,
   routeColour,
-  spreadSlots,
-} from "./routes.js?v=fr1";
+  routeView,
+  slotPosition,
+} from "./routes.js?v=fr4";
 import {
-  assignOverlaySegmentSlots,
-  assignSkipLaneSlots,
+  linkRouteIndex,
   matchMembershipLabel,
   mergeOverlayMatches,
-  overlayHopPoints,
-  overlayRouteColour,
-  overlayRouteCount,
+  overlayLayers,
+  overlayPageForRoute,
+  overlayPlan,
   resolveOverlayHighlight,
-  skippedOverlayMatchIds,
-  templateLineDash,
   templateLineStyleName,
-  templateRouteHops,
-} from "./overlay.js?v=fr1";
+} from "./overlay.js?v=fr4";
+import { drawOverlay, layerColour } from "./overlayDrawing.js?v=fr4";
 
-const storage = window.localStorage;
-let state = loadState(storage);
+history.scrollRestoration = "manual";
+const session = await openPlanner();
+const { state } = session;
+const sideBySide = window.matchMedia("(min-width: 980px)");
+// Observe the stacks, not the viewport. The first notification comes after
+// layout, and only new or resized stacks need their canvas redrawn.
+const routeDraws = new WeakMap();
+const stackObserver = new ResizeObserver((entries) => {
+  for (const { target } of entries) routeDraws.get(target)?.();
+});
 let editingId = null;
 const listState = new Map();
 const overlayUi = {
   open: false,
   checkedIds: null,
+  grouped: null,
   mutedIds: new Set(),
   highlight: null,
-  page: 1,
+  routePage: 1,
 };
 
 const els = {
@@ -109,11 +114,14 @@ const els = {
 };
 
 function currentDay() {
-  return getDay(state, state.selectedDate);
+  // restoreState and setDay already migrate days. Keep a new day's template
+  // ID stable between the initial render and the first edit, too.
+  state.days[state.selectedDate] ??= emptyTemplatesDay();
+  return state.days[state.selectedDate];
 }
 
 function persist() {
-  saveState(storage, state);
+  session.changed();
 }
 
 function updateDay(day) {
@@ -123,20 +131,15 @@ function updateDay(day) {
 }
 
 function fillAccaMoney(block, matches, picks, stake) {
-  const total = permutationOddsTotal(matches, picks);
-  const result = permutationReturns(matches, picks, stake);
-  const lines = [
-    [formatPermutationOdds(total), !total.complete],
-    [formatAddedReturn(result), !result.complete],
-    [formatBookmakerReturn(result), !result.complete],
-  ];
-  block.replaceChildren();
-  for (const [text, incomplete] of lines) {
-    const row = document.createElement("span");
-    row.className = incomplete ? "perm-odds is-incomplete" : "perm-odds";
-    row.textContent = text;
-    block.append(row);
-  }
+  const money = formatAccaMoney(matches, picks, stake);
+  money.lines.forEach((text, i) => {
+    const row = block.children[i] ?? document.createElement("span");
+    const complete = i === 0 ? money.oddsComplete : money.complete;
+    const className = complete ? "perm-odds" : "perm-odds is-incomplete";
+    if (row.className !== className) row.className = className;
+    if (row.textContent !== text) row.textContent = text;
+    if (!row.parentNode) block.append(row);
+  });
 }
 
 function accaMoneyBlock(matches, picks, stake) {
@@ -147,57 +150,17 @@ function accaMoneyBlock(matches, picks, stake) {
   return block;
 }
 
-function templateStakeTotals(template) {
-  const stake = parseStake(template.stake);
-  const count = permutationCount(template.matches);
-  if (stake == null) {
-    return {
-      outlay: "Total outlay: incomplete",
-      added: "Total return (added odds): incomplete",
-      bookmaker: "Total bookmaker return: incomplete",
-      complete: false,
-    };
-  }
-  if (count === 0) {
-    return {
-      outlay: `Total outlay: ${formatPounds(0)}`,
-      added: "Total return (added odds): incomplete",
-      bookmaker: "Total bookmaker return: incomplete",
-      complete: false,
-    };
-  }
-
-  let added = 0;
-  let bookmaker = 0;
-  for (const picks of iteratePermutations(template.matches)) {
-    const result = permutationReturns(template.matches, picks, template.stake);
-    if (!result.complete) {
-      return {
-        outlay: `Total outlay: ${formatPounds(stake * count)}`,
-        added: "Total return (added odds): incomplete",
-        bookmaker: "Total bookmaker return: incomplete",
-        complete: false,
-      };
-    }
-    added += result.addedReturn;
-    bookmaker += result.bookmakerReturn;
-  }
-
-  return {
-    outlay: `Total outlay: ${formatPounds(stake * count)}`,
-    added: `Total return (added odds): ${formatPounds(added)}`,
-    bookmaker: `Total bookmaker return: ${formatPounds(bookmaker)}`,
-    complete: true,
-  };
-}
-
 function fillStakeFigures(figures, template) {
-  const totals = templateStakeTotals(template);
+  const totals = templateReturns(template.matches, template.stake);
   figures.replaceChildren();
-  for (const text of [totals.outlay, totals.added, totals.bookmaker]) {
+  for (const [label, value] of [
+    ["Total outlay", totals.outlay],
+    ["Total return (added odds)", totals.addedReturn],
+    ["Total bookmaker return", totals.bookmakerReturn],
+  ]) {
     const line = document.createElement("p");
-    line.className = totals.complete || text.startsWith("Total outlay: £") ? "stake-figure" : "stake-figure is-incomplete";
-    line.textContent = text;
+    line.className = value == null ? "stake-figure is-incomplete" : "stake-figure";
+    line.textContent = `${label}: ${value == null ? "incomplete" : formatPounds(value)}`;
     figures.append(line);
   }
 }
@@ -221,9 +184,9 @@ function renderStakePanel(template) {
   input.setAttribute("aria-label", `Stake in pounds for ${template.name}`);
   input.addEventListener("input", () => {
     const next = updateTemplateStake(currentDay(), template.id, input.value);
-    setDay(state, state.selectedDate, next);
+    state.days[state.selectedDate] = next;
     persist();
-    refreshStakeFigures(template.id);
+    refreshStakeFigures(getTemplate(next, template.id));
   });
   label.append(caption, input);
 
@@ -233,20 +196,24 @@ function renderStakePanel(template) {
 
   const figures = document.createElement("div");
   figures.className = "stake-figures";
-  fillStakeFigures(figures, getTemplate(currentDay(), template.id));
+  fillStakeFigures(figures, template);
 
   wrap.append(label, hint, figures);
   return wrap;
 }
 
-function refreshStakeFigures(templateId) {
-  const day = currentDay();
-  const template = getTemplate(day, templateId);
-  const panel = document.querySelector(`.template-panel[data-template-id="${CSS.escape(templateId)}"]`);
+function templatePanel(templateId) {
+  return els.templatePanels.querySelector(`.template-panel[data-template-id="${CSS.escape(templateId)}"]`);
+}
+
+function refreshStakeFigures(template, matchIndex, outcome) {
+  const panel = templatePanel(template.id);
   const figures = panel?.querySelector(".stake-figures");
   if (figures) fillStakeFigures(figures, template);
   panel?.querySelectorAll(".acca-money").forEach((block) => {
-    fillAccaMoney(block, template.matches, [...(block.dataset.picks || "")], template.stake);
+    const picks = block.dataset.picks;
+    if (outcome && picks[matchIndex] !== outcome) return;
+    fillAccaMoney(block, template.matches, [...picks], template.stake);
   });
 }
 
@@ -265,7 +232,7 @@ function currentHighlight(template) {
   const ui = listUi(template.id);
   const route = resolveHighlight(template.matches, ui.routePicks);
   ui.routePicks = route.picks;
-  return route;
+  return { ...route, templateId: template.id };
 }
 
 function colourSwatch(index, total) {
@@ -274,6 +241,14 @@ function colourSwatch(index, total) {
   swatch.style.background = routeColour(index, total).css;
   swatch.setAttribute("aria-hidden", "true");
   return swatch;
+}
+
+function refreshTemplatePanel(templateId) {
+  const panel = templatePanel(templateId);
+  const day = currentDay();
+  const template = getTemplate(day, templateId);
+  stackObserver.unobserve(panel.querySelector(".route-stack"));
+  panel.replaceWith(renderTemplatePanel(day, template, analysePairLimits(template.matches)));
 }
 
 function highlightRoute(templateId, index) {
@@ -285,7 +260,7 @@ function highlightRoute(templateId, index) {
   ui.routePicks = picks;
   ui.page = Math.floor(index / DEFAULT_PAGE_SIZE) + 1;
   ui.routePage = Math.floor(index / DEFAULT_PAGE_SIZE) + 1;
-  render();
+  refreshTemplatePanel(templateId);
 }
 
 function toggleRoute(templateId, index) {
@@ -294,7 +269,7 @@ function toggleRoute(templateId, index) {
   const highlight = currentHighlight(template);
   if (highlight.index === index) {
     listUi(templateId).routePicks = null;
-    render();
+    refreshTemplatePanel(templateId);
     return;
   }
   highlightRoute(templateId, index);
@@ -325,9 +300,10 @@ function render() {
   els.sampleBanner.hidden = !day.isSample;
   renderDestinationOptions(day);
   renderUnused(day);
-  renderTemplates(day);
-  renderSticky(day);
-  scheduleRouteDraw();
+  const active = getTemplate(day, day.activeTemplateId);
+  const analysis = overlayUi.open ? null : analysePairLimits(active.matches);
+  renderTemplates(day, analysis);
+  if (analysis) renderSticky(permutationCount(active.matches), analysis.pairCount);
 }
 
 function renderDestinationOptions(day) {
@@ -388,12 +364,56 @@ function renderUnused(day) {
   }
 }
 
-function checkedOverlayTemplates(day) {
-  const ids = overlayUi.checkedIds ?? day.templates.map((template) => template.id);
-  return day.templates.filter((template) => ids.includes(template.id));
+function saveSnapshot(templateId) {
+  const next = snapshotTemplate(currentDay(), templateId);
+  const snapshot = next.snapshots.at(-1);
+  state.days[state.selectedDate] = next;
+  persist();
+  if (overlayUi.checkedIds) {
+    overlayUi.checkedIds = [...new Set([...overlayUi.checkedIds, templateId, snapshot.id])];
+  }
+  overlayUi.mutedIds.delete(templateId);
+  overlayUi.routePage = 1;
+  overlayUi.grouped = null;
+  render();
 }
 
-function renderTemplates(day) {
+function snapshotControls(day, template) {
+  const controls = document.createElement("div");
+  controls.className = "snapshot-controls";
+  const save = document.createElement("button");
+  save.type = "button";
+  save.className = "btn btn-secondary";
+  save.textContent = "Save snapshot";
+  save.disabled = !template.matches.length;
+  save.addEventListener("click", () => saveSnapshot(template.id));
+  const note = document.createElement("span");
+  note.className = "hint";
+  note.setAttribute("role", "status");
+  const latest = day.snapshots?.at(-1);
+  note.textContent = latest
+    ? `${latest.name} saved. Compare snapshots and live templates in Overlay.`
+    : "Keep a copy of the matches, choices, odds and stake before editing.";
+  controls.append(save, note);
+  if (latest) {
+    const compare = document.createElement("button");
+    compare.type = "button";
+    compare.className = "btn btn-primary";
+    compare.textContent = "View overlay";
+    compare.addEventListener("click", openOverlay);
+    controls.append(compare);
+  }
+  return controls;
+}
+
+function openOverlay() {
+  overlayUi.open = true;
+  overlayUi.grouped = null;
+  render();
+}
+
+function renderTemplates(day, activeAnalysis) {
+  stackObserver.disconnect();
   els.templateTabs.replaceChildren();
   els.templatePanels.replaceChildren();
   els.templatePanels.classList.toggle("is-side-by-side", !overlayUi.open && day.templates.length > 1);
@@ -410,9 +430,11 @@ function renderTemplates(day) {
       updateDay({ ...currentDay(), activeTemplateId: template.id });
     });
     els.templateTabs.append(tab);
-    const panel = renderTemplatePanel(day, template);
-    if (overlayUi.open) panel.hidden = true;
-    els.templatePanels.append(panel);
+    const active = template.id === day.activeTemplateId;
+    if (!overlayUi.open && (active || sideBySide.matches)) {
+      const analysis = active ? activeAnalysis : analysePairLimits(template.matches);
+      els.templatePanels.append(renderTemplatePanel(day, template, analysis));
+    }
   }
 
   const overlayTab = document.createElement("button");
@@ -421,22 +443,20 @@ function renderTemplates(day) {
   overlayTab.setAttribute("role", "tab");
   overlayTab.setAttribute("aria-selected", overlayUi.open ? "true" : "false");
   overlayTab.textContent = "Overlay";
-  overlayTab.addEventListener("click", () => {
-    overlayUi.open = true;
-    render();
-  });
+  overlayTab.addEventListener("click", openOverlay);
   els.templateTabs.append(overlayTab);
 
   if (overlayUi.open) els.templatePanels.append(renderOverlayPanel(day));
 }
 
-function renderTemplatePanel(day, template) {
-  const analysis = analysePairLimits(template.matches);
+function renderTemplatePanel(day, template, analysis) {
   const route = currentHighlight(template);
+  const ui = listUi(template.id);
+  const view = routeView([template], ui.routePage, route);
+  ui.routePage = view.page;
   const panel = document.createElement("section");
   panel.className = "panel template-panel";
   panel.dataset.templateId = template.id;
-  panel.hidden = template.id !== day.activeTemplateId;
   panel.setAttribute("aria-label", template.name);
 
   const head = document.createElement("div");
@@ -457,30 +477,32 @@ function renderTemplatePanel(day, template) {
     list.append(empty);
   } else {
     template.matches.forEach((match, matchIndex) => {
-      list.append(renderMatchCard(day, template, match, matchIndex, analysis, route));
+      list.append(renderMatchCard(template, match, matchIndex, analysis, route));
     });
     const arrows = document.createElement("canvas");
     arrows.className = "route-arrows";
     arrows.setAttribute("aria-hidden", "true");
     list.append(arrows);
     list.addEventListener("click", (event) => onRouteStackClick(event, template.id));
+    observeStack(list, () => drawTemplateRoute(panel, template, route, view.drawn));
   }
 
   panel.append(
     head,
+    snapshotControls(day, template),
     renderStakePanel(template),
-    renderRouteControls(template, route),
+    renderRouteControls(template, route, view),
     list,
-    renderRouteList(template, route),
+    renderRouteList(view, route, ui),
     renderUnusedOutcomes(template),
-    renderExchangePanel(day, template),
-    renderPairPanel(template.matches, analysis),
+    renderExchangePanel(day, template, analysis),
+    renderPairPanel(template.matches, analysis, ui),
     renderPermutations(template, analysis, route),
   );
   return panel;
 }
 
-function renderRouteControls(template, route) {
+function renderRouteControls(template, route, view) {
   const wrap = document.createElement("div");
   wrap.className = "route-controls";
 
@@ -510,7 +532,7 @@ function renderRouteControls(template, route) {
     path.textContent =
       route.total === 0
         ? "No route to show."
-        : "Every current route is drawn. Highlight one to follow its colour, outcomes, and Total odds.";
+        : "Highlight a route to follow its colour, outcomes and total odds.";
     odds.textContent = "Total odds, returns, and bookmaker returns are shown on each route.";
     summary.append(label, path, odds);
   }
@@ -531,38 +553,58 @@ function renderRouteControls(template, route) {
   next.addEventListener("click", () => stepRoute(template.id, 1));
   actions.append(prev, next);
 
+  if (view.paged) summary.append(drawingNote(view));
   wrap.append(summary, actions);
   return wrap;
 }
 
-function renderRouteList(template, highlight) {
+function pageStatus(page) {
+  const status = document.createElement("p");
+  status.className = "hint";
+  status.textContent = `Showing ${formatCount(page.start)}–${formatCount(page.end)} of ${formatCount(page.total)}.`;
+  return status;
+}
+
+function renderPager(page, onChange) {
+  const pager = document.createElement("div");
+  pager.className = "pager";
+  for (const [label, delta] of [["Previous", -1], ["Next", 1]]) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "btn btn-secondary";
+    button.textContent = label;
+    const target = page.page + delta;
+    button.disabled = target < 1 || target > page.pageCount;
+    button.addEventListener("click", () => onChange(target));
+    pager.append(button);
+  }
+  return pager;
+}
+
+function drawingNote(view) {
+  const note = pageStatus(view);
+  note.textContent += " Lines follow the current route list page. A highlighted route stays visible when you change pages.";
+  return note;
+}
+
+function renderRouteList(view, highlight, ui, overlay) {
   const wrap = document.createElement("div");
   wrap.className = "route-list-block";
   const heading = document.createElement("h3");
-  heading.textContent = "Route list";
+  heading.textContent = overlay ? "Overlay route list" : "Route list";
   const hint = document.createElement("p");
   hint.className = "hint";
-  hint.textContent = "Each route has its own colour. Tap a route to highlight it, and tap it again to show every route equally.";
+  hint.textContent = view.total === 0
+    ? "No routes to show."
+    : "Tap a route to highlight it. Tap it again to clear the highlight.";
   wrap.append(heading, hint);
+  if (view.total === 0) return wrap;
 
-  const ui = listUi(template.id);
-  const page = getPermutationPage(template.matches, ui.routePage, DEFAULT_PAGE_SIZE);
-  ui.routePage = page.page;
-  const status = document.createElement("p");
-  status.className = "hint";
-  status.textContent =
-    page.total === 0
-      ? "No routes to show."
-      : `Showing ${page.start.toLocaleString("en-GB")}–${page.end.toLocaleString("en-GB")} of ${page.total.toLocaleString("en-GB")}.`;
-  wrap.append(status);
-
-  if (page.total === 0) return wrap;
-
+  wrap.append(pageStatus(view));
   const list = document.createElement("ol");
   list.className = "route-text-list";
-  page.items.forEach((picks, index) => {
-    const routeIndex = page.start - 1 + index;
-    const selected = highlight.index === routeIndex;
+  for (const { template, index, total, picks } of view.items) {
+    const selected = highlight?.index === index && highlight.templateId === template.id;
     const item = document.createElement("li");
     item.className = selected ? "is-selected-route" : "";
     const button = document.createElement("button");
@@ -571,46 +613,30 @@ function renderRouteList(template, highlight) {
     button.setAttribute("aria-pressed", selected ? "true" : "false");
     const title = document.createElement("span");
     title.className = "route-text-title";
-    title.append(
-      colourSwatch(routeIndex, page.total),
-      document.createTextNode(formatRouteLabel(routeIndex, page.total)),
-    );
+    const prefix = overlay ? `${template.name} · ` : "";
+    title.append(colourSwatch(index, total), document.createTextNode(prefix + formatRouteLabel(index, total)));
     const text = document.createElement("span");
     text.className = "route-text-path";
     text.textContent = formatRouteText(template.matches, picks);
     button.append(title, text, accaMoneyBlock(template.matches, picks, template.stake));
-    button.addEventListener("click", () => toggleRoute(template.id, routeIndex));
+    button.addEventListener("click", () => {
+      if (overlay) overlay.select(template, index);
+      else toggleRoute(template.id, index);
+    });
     item.append(button);
     list.append(item);
-  });
+  }
 
-  const pager = document.createElement("div");
-  pager.className = "pager";
-  const prev = document.createElement("button");
-  prev.type = "button";
-  prev.className = "btn btn-secondary";
-  prev.textContent = "Previous";
-  prev.disabled = page.page <= 1;
-  prev.addEventListener("click", () => {
-    ui.routePage -= 1;
-    render();
-  });
-  const next = document.createElement("button");
-  next.type = "button";
-  next.className = "btn btn-secondary";
-  next.textContent = "Next";
-  next.disabled = page.pageCount === 0 || page.page >= page.pageCount;
-  next.addEventListener("click", () => {
-    ui.routePage += 1;
-    render();
-  });
-  pager.append(prev, next);
-  wrap.append(list, pager);
+  wrap.append(list, renderPager(view, (number) => {
+    ui.routePage = number;
+    if (overlay) overlay.refreshList();
+    else refreshTemplatePanel(highlight.templateId);
+  }));
   return wrap;
 }
 
-function renderMatchCard(day, template, match, matchIndex, analysis, route) {
-  const overLimitMatch = matchInOverLimitPairs(template, match.id);
+function renderMatchCard(template, match, matchIndex, analysis, route) {
+  const overLimitMatch = matchInOverLimitPairs(template, match.id, analysis);
   const card = document.createElement("article");
   card.className = overLimitMatch ? "match-card is-over-limit-match" : "match-card";
   card.dataset.matchId = match.id;
@@ -682,21 +708,16 @@ function renderMatchCard(day, template, match, matchIndex, analysis, route) {
     odds.addEventListener("keydown", (event) => event.stopPropagation());
     odds.addEventListener("input", () => {
       const next = updateMatchOdds(currentDay(), match.id, outcome, odds.value);
-      setDay(state, state.selectedDate, next);
+      state.days[state.selectedDate] = next;
       persist();
       refreshOddsFields(match.id, outcome, odds);
-      refreshPermutationOdds();
+      refreshPermutationOdds(match.id, outcome);
     });
     odds.addEventListener("blur", () => {
-      const parsed = parseOdds(odds.value);
-      if (parsed == null) return;
-      const stored = storedOddsValue(odds.value);
-      odds.value = displayOdds(stored);
-      const next = updateMatchOdds(currentDay(), match.id, outcome, stored);
-      setDay(state, state.selectedDate, next);
-      persist();
+      // The input event already saved the decimal price. Only format the
+      // display here, so focusing a rounded fraction never changes the odds.
+      odds.value = displayOdds(odds.value);
       refreshOddsFields(match.id, outcome, odds);
-      refreshPermutationOdds();
     });
 
     box.append(button, odds);
@@ -740,7 +761,7 @@ function renderUnusedOutcomes(template) {
   const count = document.createElement("p");
   count.className = "pair-count";
   const word = result.count === 1 ? "outcome" : "outcomes";
-  count.textContent = `${result.count.toLocaleString("en-GB")} ${word}`;
+  count.textContent = `${formatCount(result.count)} ${word}`;
   head.append(heading, count);
 
   const explain = document.createElement("p");
@@ -780,7 +801,7 @@ function renderUnusedOutcomes(template) {
   return wrap;
 }
 
-function renderExchangePanel(day, template) {
+function renderExchangePanel(day, template, analysis) {
   const wrap = document.createElement("div");
   wrap.className = "exchange-panel";
   const title = document.createElement("p");
@@ -795,7 +816,7 @@ function renderExchangePanel(day, template) {
   for (const match of template.matches) {
     const option = document.createElement("option");
     option.value = match.id;
-    const marked = matchInOverLimitPairs(template, match.id) ? " · marked" : "";
+    const marked = matchInOverLimitPairs(template, match.id, analysis) ? " · marked" : "";
     option.textContent = `${match.kickoff} ${matchLabel(match)}${marked}`;
     outSelect.append(option);
   }
@@ -833,7 +854,7 @@ function renderExchangePanel(day, template) {
   return wrap;
 }
 
-function renderPairPanel(matches, analysis) {
+function renderPairPanel(matches, analysis, ui) {
   const wrap = document.createElement("div");
   wrap.className = "pair-block";
   const head = document.createElement("div");
@@ -843,7 +864,7 @@ function renderPairPanel(matches, analysis) {
   const count = document.createElement("p");
   count.className = "pair-count";
   const pairWord = analysis.pairCount === 1 ? "pair" : "pairs";
-  count.textContent = `${analysis.pairCount.toLocaleString("en-GB")} ${pairWord}`;
+  count.textContent = `${formatCount(analysis.pairCount)} ${pairWord}`;
   head.append(heading, count);
 
   const explain = document.createElement("p");
@@ -863,7 +884,9 @@ function renderPairPanel(matches, analysis) {
 
   const list = document.createElement("ol");
   list.className = "pair-list";
-  for (const pair of analysis.pairs) {
+  const page = pageBounds(analysis.pairCount, ui.pairPage);
+  ui.pairPage = page.page;
+  for (const pair of analysis.pairs.slice(page.start - 1, page.end)) {
     const item = document.createElement("li");
     const names = document.createElement("p");
     names.className = "pair-names";
@@ -871,11 +894,17 @@ function renderPairPanel(matches, analysis) {
     const shared = document.createElement("p");
     shared.className = "pair-shared";
     const times = pair.count === 1 ? "permutation" : "permutations";
-    shared.textContent = `${pair.count.toLocaleString("en-GB")} shared ${times}`;
+    shared.textContent = `${formatCount(pair.count)} shared ${times}`;
     item.append(names, shared);
     list.append(item);
   }
   wrap.append(list);
+  if (page.pageCount > 1) {
+    wrap.append(pageStatus(page), renderPager(page, (number) => {
+      ui.pairPage = number;
+      wrap.replaceWith(renderPairPanel(matches, analysis, ui));
+    }));
+  }
   return wrap;
 }
 
@@ -884,6 +913,10 @@ function renderPermutations(template, analysis, route) {
   const ui = listUi(template.id);
   const wrap = document.createElement("div");
   wrap.className = "perm-block";
+  const refreshList = () => {
+    const current = getTemplate(currentDay(), template.id);
+    wrap.replaceWith(renderPermutations(current, analysis, route));
+  };
   const heading = document.createElement("h3");
   heading.textContent = "Permutations";
   const count = permutationCount(matches);
@@ -891,7 +924,7 @@ function renderPermutations(template, analysis, route) {
   countLine.className = "count-line";
   const countValue = document.createElement("span");
   countValue.className = "perm-count";
-  countValue.textContent = count.toLocaleString("en-GB");
+  countValue.textContent = formatCount(count);
   const countLabel = document.createElement("span");
   countLabel.textContent = count === 1 ? "combination" : "combinations";
   countLine.append(countValue, countLabel);
@@ -908,7 +941,7 @@ function renderPermutations(template, analysis, route) {
   toggle.textContent = ui.open ? "Hide permutation list" : "View permutation list";
   toggle.addEventListener("click", () => {
     ui.open = !ui.open;
-    render();
+    refreshList();
   });
 
   wrap.append(heading, countLine, explain, toggle);
@@ -920,14 +953,8 @@ function renderPermutations(template, analysis, route) {
   const hint = document.createElement("p");
   hint.className = "hint";
   hint.textContent = "Each permutation has the same colour as its route. Tap a permutation to highlight that route, and tap it again to clear the highlight. Total odds add the prices of the outcomes on that line and show that sum as a fraction. Return (added odds) uses that sum. Bookmaker return multiplies the prices. Marked outcomes share more than 3 permutations with another outcome on that same line.";
-  const status = document.createElement("p");
-  status.className = "hint";
   const page = getPermutationPage(matches, ui.page, DEFAULT_PAGE_SIZE);
   ui.page = page.page;
-  status.textContent =
-    page.total === 0
-      ? "No permutations to show."
-      : `Showing ${page.start.toLocaleString("en-GB")}–${page.end.toLocaleString("en-GB")} of ${page.total.toLocaleString("en-GB")}.`;
 
   const list = document.createElement("ol");
   list.className = "perm-list";
@@ -938,7 +965,7 @@ function renderPermutations(template, analysis, route) {
     label.className = "perm-index";
     label.append(
       colourSwatch(routeIndex, page.total),
-      document.createTextNode(`Permutation ${(page.start + index).toLocaleString("en-GB")}`),
+      document.createTextNode(`Permutation ${formatCount(page.start + index)}`),
     );
     const row = document.createElement("div");
     row.className = "perm-picks";
@@ -972,28 +999,10 @@ function renderPermutations(template, analysis, route) {
     list.append(item);
   });
 
-  const pager = document.createElement("div");
-  pager.className = "pager";
-  const prev = document.createElement("button");
-  prev.type = "button";
-  prev.className = "btn btn-secondary";
-  prev.textContent = "Previous";
-  prev.disabled = page.page <= 1;
-  prev.addEventListener("click", () => {
-    ui.page -= 1;
-    render();
-  });
-  const next = document.createElement("button");
-  next.type = "button";
-  next.className = "btn btn-secondary";
-  next.textContent = "Next";
-  next.disabled = page.pageCount === 0 || page.page >= page.pageCount;
-  next.addEventListener("click", () => {
-    ui.page += 1;
-    render();
-  });
-  pager.append(prev, next);
-  listWrap.append(hint, status, list, pager);
+  listWrap.append(hint, pageStatus(page), list, renderPager(page, (number) => {
+    ui.page = number;
+    refreshList();
+  }));
   wrap.append(listWrap);
   return wrap;
 }
@@ -1007,69 +1016,57 @@ function refreshOddsFields(matchId, outcome, source) {
   });
 }
 
-function refreshPermutationOdds() {
-  const day = currentDay();
-  for (const template of day.templates) {
-    refreshStakeFigures(template.id);
-  }
-  const overlay = document.querySelector(".overlay-panel");
-  overlay?.querySelectorAll(".acca-money").forEach((block) => {
-    const template = getTemplate(day, block.dataset.templateId);
-    if (!template) return;
-    fillAccaMoney(block, template.matches, [...(block.dataset.picks || "")], template.stake);
-  });
-}
-
-function scheduleRouteDraw() {
-  requestAnimationFrame(() => {
-    drawAllRoutes();
-    requestAnimationFrame(drawAllRoutes);
-  });
-}
-
-function drawAllRoutes() {
-  const day = currentDay();
-  if (overlayUi.open) {
-    const panel = document.querySelector(".overlay-panel");
-    if (panel && panel.getClientRects().length > 0) drawOverlayRoutes(panel, day);
-    return;
-  }
-  for (const template of day.templates) {
-    const panel = document.querySelector(`.template-panel[data-template-id="${CSS.escape(template.id)}"]`);
-    if (!panel || panel.getClientRects().length === 0) continue;
-    drawTemplateRoute(panel, template);
+function refreshPermutationOdds(matchId, outcome) {
+  // Only mounted, editable templates can have live price inputs.
+  for (const template of currentDay().templates) {
+    const index = template.matches.findIndex((match) => match.id === matchId);
+    if (index >= 0 && template.matches[index].outcomes[outcome] !== false) {
+      refreshStakeFigures(template, index, outcome);
+    }
   }
 }
 
-function drawTemplateRoute(panel, template) {
-  const stack = panel.querySelector(".route-stack");
-  const canvas = stack?.querySelector(".route-arrows");
-  if (!stack || !canvas) return;
+function observeStack(stack, draw) {
+  routeDraws.set(stack, draw);
+  stackObserver.observe(stack);
+}
 
-  const routes = [...iteratePermutations(template.matches)];
-
+function prepareCanvas(stack, canvas = stack.querySelector(".route-arrows")) {
   const width = stack.clientWidth;
   const height = stack.clientHeight;
-  const ratio = window.devicePixelRatio || 1;
-  canvas.width = Math.max(1, Math.round(width * ratio));
-  canvas.height = Math.max(1, Math.round(height * ratio));
-  canvas.style.width = `${width}px`;
-  canvas.style.height = `${height}px`;
+  if (!width || !height) return null;
+
+  // CSS sizes the canvas to the stack. Limit its backing bitmap on tall
+  // cards and high-DPI phones while keeping hit testing in CSS pixels.
+  const ratio = Math.min(
+    window.devicePixelRatio || 1,
+    8192 / Math.max(width, height),
+    Math.sqrt(4_000_000 / (width * height)),
+  );
+  const pixelWidth = Math.max(1, Math.floor(width * ratio));
+  const pixelHeight = Math.max(1, Math.floor(height * ratio));
+  if (canvas.width !== pixelWidth) canvas.width = pixelWidth;
+  if (canvas.height !== pixelHeight) canvas.height = pixelHeight;
   const ctx = canvas.getContext("2d");
-  ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
+  if (!ctx) return null;
+  ctx.setTransform(pixelWidth / width, 0, 0, pixelHeight / height, 0, 0);
   ctx.clearRect(0, 0, width, height);
   stack.routeHits = [];
+  return ctx;
+}
 
-  if (routes.length === 0 || template.matches.length < 2) return;
-
+function drawTemplateRoute(panel, template, highlight, routes) {
+  if (!routes.length || template.matches.length < 2) return;
+  const stack = panel.querySelector(".route-stack");
+  const ctx = prepareCanvas(stack);
+  if (!ctx) return;
   const geometry = measureRouteGeometry(stack, template.matches);
   if (!geometry) return;
 
-  const segments = assignSegmentSlots(routes);
-  const highlight = currentHighlight(template);
-  const drawn = routes.map((picks, routeIndex) => ({
-    routeIndex,
-    hops: routeHops(segments[routeIndex], geometry),
+  const segments = assignSegmentSlots(routes.map((route) => route.picks));
+  const drawn = routes.map((route, i) => ({
+    routeIndex: route.index,
+    hops: routeHops(segments[i], geometry),
   }));
 
   const paintOrder = drawn.filter((route) => route.routeIndex !== highlight.index);
@@ -1078,7 +1075,7 @@ function drawTemplateRoute(panel, template) {
 
   for (const route of paintOrder) {
     if (!route.hops) continue;
-    const colour = routeColour(route.routeIndex, routes.length).css;
+    const colour = routeColour(route.routeIndex, highlight.total).css;
     const active = route.routeIndex === highlight.index;
     const faded = highlight.index >= 0 && !active;
     const dense = routes.length > 24;
@@ -1086,12 +1083,12 @@ function drawTemplateRoute(panel, template) {
     ctx.strokeStyle = colour;
     ctx.lineWidth = active ? 5 : dense ? 1.6 : routes.length > 6 ? 3.2 : 3.8;
     ctx.lineCap = "round";
+    ctx.beginPath();
     for (const hop of route.hops) {
-      ctx.beginPath();
       ctx.moveTo(hop.from.x, hop.from.y);
       ctx.lineTo(hop.to.x, hop.to.y);
-      ctx.stroke();
     }
+    ctx.stroke();
     stack.routeHits.push({ routeIndex: route.routeIndex, hops: route.hops });
   }
   ctx.globalAlpha = 1;
@@ -1127,24 +1124,15 @@ function routeHops(segments, geometry) {
     const inset = Math.min(10, (fromBox.right - fromBox.left) * 0.18);
     return {
       from: {
-        x: spreadSlots(segment.count, fromBox.left + inset, fromBox.right - inset)[segment.slot],
+        x: slotPosition(segment.slot, segment.count, fromBox.left + inset, fromBox.right - inset),
         y: fromBox.bottom,
       },
       to: {
-        x: spreadSlots(segment.count, toBox.left + inset, toBox.right - inset)[segment.slot],
+        x: slotPosition(segment.slot, segment.count, toBox.left + inset, toBox.right - inset),
         y: toBox.top,
       },
     };
   });
-}
-
-function distanceToSegment(px, py, ax, ay, bx, by) {
-  const dx = bx - ax;
-  const dy = by - ay;
-  const length = dx * dx + dy * dy;
-  if (length === 0) return Math.hypot(px - ax, py - ay);
-  const t = Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / length));
-  return Math.hypot(px - (ax + t * dx), py - (ay + t * dy));
 }
 
 function nearestRouteIndex(stack, clientX, clientY) {
@@ -1173,21 +1161,19 @@ function onRouteStackClick(event, templateId) {
   toggleRoute(templateId, routeIndex);
 }
 
-function overlayHighlight(day) {
-  const chosen = checkedOverlayTemplates(day);
-  const resolved = resolveOverlayHighlight(chosen, overlayUi.highlight);
-  overlayUi.highlight = resolved ? { templateId: resolved.templateId, picks: resolved.picks } : null;
-  return resolved;
+function overlayButton(text, action, style = "btn-secondary") {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = `btn ${style}`;
+  button.textContent = text;
+  button.addEventListener("click", action);
+  return button;
 }
 
-function toggleOverlayRoute(templateId, picks) {
-  const current = overlayUi.highlight;
-  const same =
-    current &&
-    current.templateId === templateId &&
-    current.picks.length === picks.length &&
-    current.picks.every((outcome, index) => outcome === picks[index]);
-  overlayUi.highlight = same ? null : { templateId, picks: [...picks] };
+function changeLayers() {
+  overlayUi.highlight = null;
+  overlayUi.routePage = 1;
+  overlayUi.grouped = null;
   render();
 }
 
@@ -1195,109 +1181,226 @@ function renderOverlayPanel(day) {
   const panel = document.createElement("section");
   panel.className = "panel template-panel overlay-panel";
   panel.setAttribute("aria-label", "Overlay");
-
   const head = document.createElement("div");
   head.className = "section-head";
   const heading = document.createElement("h2");
   heading.textContent = "Overlay";
   const hint = document.createElement("p");
   hint.className = "hint";
-  hint.textContent = "Read-only view of the chosen templates on one W/D/L stack. Change outcomes in each template's own view.";
-  head.append(heading, hint);
+  hint.textContent = "Select snapshots and live templates. Snapshots stay fixed when you edit a template. Tap a legend entry to mute its lines.";
+  head.append(heading, overlayButton("Show all layers", () => {
+    overlayUi.checkedIds = null;
+    overlayUi.mutedIds.clear();
+    changeLayers();
+  }));
 
+  const layers = overlayLayers(day);
+  const checked = layers.filter((layer) => !overlayUi.checkedIds || overlayUi.checkedIds.includes(layer.id));
+  const visible = checked.filter((layer) => !overlayUi.mutedIds.has(layer.id));
+  const plans = visible.map(overlayPlan);
   const chooser = document.createElement("div");
   chooser.className = "overlay-chooser";
-  const checked = checkedOverlayTemplates(day);
-  for (const template of day.templates) {
+  const legend = document.createElement("div");
+  legend.className = "overlay-legend";
+  for (const layer of layers) {
+    layer.colour = layerColour(layer);
+    const group = document.createElement("div");
+    group.className = "overlay-layer";
     const label = document.createElement("label");
     label.className = "overlay-check";
     const input = document.createElement("input");
     input.type = "checkbox";
-    input.checked = checked.some((item) => item.id === template.id);
+    input.checked = checked.includes(layer);
     input.addEventListener("change", () => {
-      const next = new Set(checkedOverlayTemplates(day).map((item) => item.id));
-      if (input.checked) next.add(template.id);
-      else next.delete(template.id);
-      overlayUi.checkedIds = [...next];
-      overlayUi.highlight = null;
-      render();
+      const ids = new Set(checked.map((item) => item.id));
+      if (input.checked) ids.add(layer.id);
+      else ids.delete(layer.id);
+      overlayUi.checkedIds = [...ids];
+      overlayUi.mutedIds.delete(layer.id);
+      changeLayers();
     });
-    label.append(input, document.createTextNode(template.name));
-    chooser.append(label);
-  }
-
-  const legend = document.createElement("div");
-  legend.className = "overlay-legend";
-  day.templates.forEach((template, templateIndex) => {
-    if (!checked.some((item) => item.id === template.id)) return;
-    const button = document.createElement("button");
-    button.type = "button";
-    button.className = overlayUi.mutedIds.has(template.id) ? "overlay-legend-item is-muted" : "overlay-legend-item";
-    button.setAttribute("aria-pressed", overlayUi.mutedIds.has(template.id) ? "false" : "true");
+    label.append(input, document.createTextNode(layer.name));
+    group.append(label);
+    if (layer.number) {
+      const remove = overlayButton("Delete", () => {
+        if (!window.confirm(`Delete ${layer.name}? The live template will stay unchanged.`)) return;
+        const snapshots = day.snapshots.filter((item) => item.id !== layer.id);
+        setDay(state, state.selectedDate, { ...day, snapshots });
+        persist();
+        overlayUi.mutedIds.delete(layer.id);
+        changeLayers();
+      }, "btn-ghost");
+      remove.setAttribute("aria-label", `Delete ${layer.name}`);
+      group.append(remove);
+    }
+    chooser.append(group);
+    if (!input.checked) continue;
+    const muted = overlayUi.mutedIds.has(layer.id);
+    const button = overlayButton("", () => {
+      if (muted) overlayUi.mutedIds.delete(layer.id);
+      else overlayUi.mutedIds.add(layer.id);
+      changeLayers();
+    });
+    button.className = muted ? "overlay-legend-item is-muted" : "overlay-legend-item";
+    button.setAttribute("aria-pressed", String(!muted));
     const sample = document.createElement("span");
     sample.className = "overlay-legend-line";
-    sample.style.borderTopStyle = legendLineStyle(templateIndex);
-    const text = document.createElement("span");
-    text.textContent = `${template.name} · ${templateLineStyleName(templateIndex)} lines · ${permutationCount(template.matches).toLocaleString("en-GB")} routes`;
-    button.append(sample, text);
-    button.addEventListener("click", () => {
-      if (overlayUi.mutedIds.has(template.id)) overlayUi.mutedIds.delete(template.id);
-      else overlayUi.mutedIds.add(template.id);
-      render();
-    });
+    sample.style.borderTopStyle = legendLineStyle(layer.styleIndex);
+    sample.style.borderTopColor = layer.colour;
+    const count = permutationCount(layer.matches);
+    button.title = layer.name;
+    button.append(sample, document.createTextNode(`${layer.badge} · ${formatRouteCountLabel(count)}`));
     legend.append(button);
-  });
-  const legendNote = document.createElement("p");
-  legendNote.className = "hint overlay-legend-note";
-  legendNote.textContent = "Line style shows the template. Each route keeps the colour it has in its own template.";
+  }
 
-  const highlight = overlayHighlight(day);
-  const summary = document.createElement("div");
-  summary.className = "route-controls";
-  const summaryText = document.createElement("p");
-  summaryText.className = "route-label";
-  summaryText.setAttribute("aria-live", "polite");
-  if (highlight) {
-    const template = getTemplate(day, highlight.templateId);
-    summaryText.textContent = `${highlight.templateName} · ${formatRouteLabel(highlight.index, highlight.total)}`;
-    const path = document.createElement("p");
-    path.className = "route-path";
-    path.textContent = formatRouteText(template.matches, highlight.picks);
-    const odds = accaMoneyBlock(template.matches, highlight.picks, template.stake);
-    odds.dataset.templateId = template.id;
-    summary.append(summaryText, path, odds);
+  const total = plans.reduce((n, plan) => n + plan.total, 0);
+  const hops = plans.reduce((n, plan) => n + plan.steps.length * plan.total, 0);
+  renderSticky(total, visible.length);
+  // Choose a starting view by drawing cost. Both modes include every route.
+  const grouped = overlayUi.grouped ?? (hops > 100_000);
+  const controls = document.createElement("div");
+  controls.className = "route-controls overlay-controls";
+  const title = document.createElement("strong");
+  title.className = "overlay-count";
+  title.textContent = `${formatCount(total)} combinations across ${visible.length} visible ${visible.length === 1 ? "layer" : "layers"}`;
+  const status = document.createElement("p");
+  status.className = "hint overlay-status";
+  controls.append(title, status);
+  if (hops > 0) {
+    status.textContent = grouped
+      ? "All combinations are included. Tap a shared line to see its count and step through every route using it."
+      : "Drawing all combinations. Each route keeps its template colour.";
+    controls.append(overlayButton(grouped ? "Draw every route individually" : "Group shared lines", () => {
+      overlayUi.grouped = !grouped;
+      render();
+    }));
   } else {
-    summaryText.textContent =
-      checked.length < 2
-        ? "Choose two or more templates to overlay their routes."
-        : `${overlayRouteCount(checked.filter((template) => !overlayUi.mutedIds.has(template.id))).toLocaleString("en-GB")} routes drawn. Tap a route to highlight it.`;
-    summary.append(summaryText);
+    status.textContent = total ? "Single-match choices are shown below." : "Select a layer with at least one enabled combination.";
   }
 
   const matches = mergeOverlayMatches(checked);
   const list = document.createElement("div");
   list.className = "match-list route-stack";
-  if (checked.length === 0 || matches.length === 0) {
-    const empty = document.createElement("p");
-    empty.className = "empty";
-    empty.textContent = "Choose at least one template to show its matches.";
-    list.append(empty);
-  } else {
-    for (const match of matches) {
-      list.append(renderOverlayMatchCard(day, match, checked));
+  for (const match of matches) list.append(renderOverlayMatchCard(match, checked));
+  const detail = document.createElement("div");
+  detail.className = "overlay-detail";
+  detail.setAttribute("aria-live", "polite");
+  let highlight = resolveOverlayHighlight(visible, overlayUi.highlight);
+  let routeList;
+  const refreshList = () => {
+    const view = routeView(visible, overlayUi.routePage, highlight);
+    overlayUi.routePage = view.page;
+    const next = renderRouteList(view, highlight, overlayUi, { select, refreshList });
+    if (routeList) routeList.replaceWith(next);
+    else panel.append(next);
+    routeList = next;
+  };
+  const clear = () => {
+    overlayUi.highlight = null;
+    highlight = null;
+    detail.replaceChildren();
+    list.highlightRoute?.(null);
+    refreshList();
+  };
+  const select = (layer, index, hit = null, toggle = true) => {
+    if (toggle && highlight?.templateId === layer.id && highlight.index === index) {
+      clear();
+      return;
     }
+    const picks = permutationAt(layer.matches, index);
+    if (!picks) return;
+    if (hit) overlayUi.routePage = overlayPageForRoute(plans, layer.id, index);
+    overlayUi.highlight = { templateId: layer.id, picks };
+    highlight = resolveOverlayHighlight(visible, overlayUi.highlight);
+    const label = document.createElement("p");
+    label.className = "route-label";
+    label.textContent = `${layer.name} · ${formatRouteLabel(index, highlight.total)}`;
+    const path = document.createElement("p");
+    path.className = "route-path";
+    path.textContent = formatRouteText(layer.matches, picks);
+    detail.replaceChildren(label, path, accaMoneyBlock(layer.matches, picks, layer.stake));
+    if (hit && grouped) {
+      const { link, slot } = hit;
+      const through = document.createElement("div");
+      through.className = "snapshot-controls";
+      through.append(document.createTextNode(`${link.from} → ${link.to} · Combination ${formatCount(slot + 1)} of ${formatCount(link.count)} on this line`));
+      for (const delta of [-1, 1]) {
+        const target = slot + delta;
+        const button = overlayButton(delta < 0 ? "Previous on line" : "Next on line", () => {
+          select(layer, linkRouteIndex(link, target), { link, slot: target }, false);
+        });
+        button.disabled = target < 0 || target >= link.count;
+        through.append(button);
+      }
+      detail.append(through);
+    }
+    detail.append(overlayButton("Clear highlight", clear));
+    list.highlightRoute?.(highlight);
+    refreshList();
+  };
+
+  if (hops > 1_000_000) {
+    const caution = document.createElement("small");
+    caution.className = "hint";
+    caution.textContent = "Drawing individual routes can take a long time. Group shared lines to stop drawing and keep all combinations visible.";
+    controls.append(caution);
+  }
+  if (total) {
+    const available = plans.filter((plan) => plan.total > 0);
+    const jump = document.createElement("form");
+    jump.className = "overlay-jump";
+    const source = document.createElement("select");
+    source.setAttribute("aria-label", "Route layer");
+    for (const { template } of available) source.add(new Option(template.name, template.id));
+    const input = document.createElement("input");
+    input.type = "number";
+    input.min = "1";
+    input.required = true;
+    input.placeholder = "Route number";
+    input.setAttribute("aria-label", "Route number");
+    const updateLimit = () => {
+      input.max = String(available[source.selectedIndex].total);
+    };
+    source.addEventListener("change", updateLimit);
+    updateLimit();
+    const go = document.createElement("button");
+    go.className = "btn btn-primary";
+    go.textContent = "Show route";
+    jump.append(source, input, go);
+    jump.addEventListener("submit", (event) => {
+      event.preventDefault();
+      const { template } = available[source.selectedIndex];
+      const index = input.valueAsNumber - 1;
+      overlayUi.routePage = overlayPageForRoute(plans, template.id, index);
+      select(template, index, null, false);
+    });
+    controls.append(jump);
+  }
+  controls.append(detail);
+  if (hops > 0) {
     const canvas = document.createElement("canvas");
     canvas.className = "route-arrows";
     canvas.setAttribute("aria-hidden", "true");
-    list.append(canvas);
-    list.addEventListener("click", (event) => onOverlayStackClick(event));
+    const front = canvas.cloneNode();
+    front.classList.add("overlay-highlight");
+    list.append(canvas, front);
+    list.addEventListener("click", (event) => {
+      const rect = list.getBoundingClientRect();
+      const hit = list.pickLine?.(event.clientX - rect.left, event.clientY - rect.top);
+      if (hit) select(hit.template, hit.index, hit, !grouped);
+    });
+    observeStack(list, () => drawOverlay(
+      list, matches, plans, prepareCanvas(list, canvas), prepareCanvas(list, front), grouped, status, highlight,
+    ));
   }
 
-  panel.append(head, chooser, legend, legendNote, summary, list, renderOverlayRouteList(day, checked, highlight));
+  panel.append(head, hint, chooser, legend, controls, list);
+  if (highlight) select(visible.find((layer) => layer.id === highlight.templateId), highlight.index, null, false);
+  else refreshList();
   return panel;
 }
 
-function renderOverlayMatchCard(day, match, checked) {
+function renderOverlayMatchCard(match, checked) {
   const card = document.createElement("article");
   card.className = match.memberships.length < checked.length ? "match-card is-partial-match" : "match-card";
   card.dataset.matchId = match.id;
@@ -1337,7 +1440,8 @@ function renderOverlayMatchCard(day, match, checked) {
     for (const item of onMemberships) {
       const badge = document.createElement("span");
       badge.className = "overlay-badge";
-      badge.textContent = item.templateName.replace("Template ", "T");
+      badge.textContent = item.badge;
+      badge.style.color = item.colour;
       badge.title = `${item.templateName}: ${outcome} on`;
       badges.append(badge);
     }
@@ -1345,81 +1449,16 @@ function renderOverlayMatchCard(day, match, checked) {
 
     const odds = document.createElement("p");
     odds.className = "odds-readout";
-    odds.textContent = displayOdds(match.odds?.[outcome]) || "Odds";
+    const prices = match.memberships.map((m) => displayOdds(m.odds?.[outcome]) || "—");
+    odds.textContent = new Set(prices).size === 1
+      ? prices[0]
+      : match.memberships.map((m, i) => `${m.badge} ${prices[i]}`).join(" · ");
     box.append(face, odds);
     outcomes.append(box);
   }
 
   card.append(meta, teams, membership, outcomes);
   return card;
-}
-
-function overlayRouteEntries(templates) {
-  const entries = [];
-  for (const template of templates) {
-    if (overlayUi.mutedIds.has(template.id)) continue;
-    let index = 0;
-    for (const picks of iteratePermutations(template.matches)) {
-      entries.push({ template, picks, index });
-      index += 1;
-    }
-  }
-  return entries;
-}
-
-function renderOverlayRouteList(day, checked, highlight) {
-  const wrap = document.createElement("div");
-  wrap.className = "route-list-block";
-  const heading = document.createElement("h3");
-  heading.textContent = "Overlay route list";
-  wrap.append(heading);
-
-  const entries = overlayRouteEntries(checked);
-  const pageCount = Math.max(1, Math.ceil(entries.length / DEFAULT_PAGE_SIZE));
-  overlayUi.page = Math.min(Math.max(1, overlayUi.page), pageCount);
-  const start = (overlayUi.page - 1) * DEFAULT_PAGE_SIZE;
-  const pageEntries = entries.slice(start, start + DEFAULT_PAGE_SIZE);
-
-  const status = document.createElement("p");
-  status.className = "hint";
-  status.textContent =
-    entries.length === 0
-      ? "No overlay routes to show."
-      : `Showing ${(start + 1).toLocaleString("en-GB")}–${Math.min(entries.length, start + DEFAULT_PAGE_SIZE).toLocaleString("en-GB")} of ${entries.length.toLocaleString("en-GB")}.`;
-  wrap.append(status);
-
-  const list = document.createElement("ol");
-  list.className = "route-text-list";
-  for (const entry of pageEntries) {
-    const selected =
-      highlight &&
-      highlight.templateId === entry.template.id &&
-      highlight.picks.every((outcome, index) => outcome === entry.picks[index]);
-    const item = document.createElement("li");
-    item.className = selected ? "is-selected-route" : "";
-    const button = document.createElement("button");
-    button.type = "button";
-    button.className = "route-text-button";
-    button.setAttribute("aria-pressed", selected ? "true" : "false");
-    const title = document.createElement("span");
-    title.className = "route-text-title";
-    const swatch = document.createElement("span");
-    swatch.className = "route-swatch";
-    swatch.style.background = overlayRouteColour(entry.index, permutationCount(entry.template.matches)).css;
-    swatch.setAttribute("aria-hidden", "true");
-    title.append(swatch, document.createTextNode(`${entry.template.name} · ${formatRouteLabel(entry.index, permutationCount(entry.template.matches))}`));
-    const text = document.createElement("span");
-    text.className = "route-text-path";
-    text.textContent = formatRouteText(entry.template.matches, entry.picks);
-    const odds = accaMoneyBlock(entry.template.matches, entry.picks, entry.template.stake);
-    odds.dataset.templateId = entry.template.id;
-    button.append(title, text, odds);
-    button.addEventListener("click", () => toggleOverlayRoute(entry.template.id, entry.picks));
-    item.append(button);
-    list.append(item);
-  }
-  wrap.append(list);
-  return wrap;
 }
 
 function legendLineStyle(templateIndex) {
@@ -1429,236 +1468,13 @@ function legendLineStyle(templateIndex) {
   return "dashed";
 }
 
-function drawOverlayRoutes(panel, day) {
-  const stack = panel.querySelector(".route-stack");
-  const canvas = stack?.querySelector(".route-arrows");
-  if (!stack || !canvas) return;
-
-  const chosen = checkedOverlayTemplates(day);
-  const matches = mergeOverlayMatches(chosen);
-  const width = stack.clientWidth;
-  const height = stack.clientHeight;
-  const ratio = window.devicePixelRatio || 1;
-  canvas.width = Math.max(1, Math.round(width * ratio));
-  canvas.height = Math.max(1, Math.round(height * ratio));
-  canvas.style.width = `${width}px`;
-  canvas.style.height = `${height}px`;
-  const ctx = canvas.getContext("2d");
-  ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
-  ctx.clearRect(0, 0, width, height);
-  stack.routeHits = [];
-
-  if (matches.length === 0) return;
-  const geometry = measureOverlayGeometry(stack, matches);
-  if (!geometry) return;
-
-  const highlight = overlayHighlight(day);
-  const overlayIds = matches.map((match) => match.id);
-  const lane = overlaySkipLane(stack, geometry);
-  const pending = [];
-  for (const template of chosen) {
-    if (overlayUi.mutedIds.has(template.id)) continue;
-    const templateIndex = day.templates.findIndex((item) => item.id === template.id);
-    const routes = [...iteratePermutations(template.matches)];
-    const hopLists = routes.map((picks) => templateRouteHops(template.matches, picks));
-    const slots = assignOverlaySegmentSlots(hopLists);
-    routes.forEach((picks, routeIndex) => {
-      pending.push({
-        templateId: template.id,
-        templateIndex,
-        routeIndex,
-        routeCount: routes.length,
-        picks,
-        segments: slots[routeIndex],
-      });
-    });
-  }
-
-  const skipLists = pending.flatMap((route) =>
-    (route.segments ?? []).map((segment) => skippedOverlayMatchIds(overlayIds, segment.fromMatchId, segment.toMatchId)),
-  );
-  const laneXs = assignSkipLaneSlots(skipLists, lane.left, lane.right);
-  let skipCursor = 0;
-  const drawn = pending.map((route) => {
-    const hops = overlayDrawnHops(route.segments, geometry, overlayIds, laneXs, skipCursor);
-    skipCursor += route.segments?.length ?? 0;
-    return { ...route, hops };
-  });
-
-  const isHighlighted = (route) =>
-    highlight &&
-    route.templateId === highlight.templateId &&
-    route.picks.every((outcome, index) => outcome === highlight.picks[index]);
-  const paintOrder = drawn.filter((route) => !isHighlighted(route));
-  const activeRoute = drawn.find((route) => isHighlighted(route));
-  if (activeRoute) paintOrder.push(activeRoute);
-
-  const dense = drawn.length > 24;
-  for (const route of paintOrder) {
-    if (!route.hops) continue;
-    const active = Boolean(isHighlighted(route));
-    const faded = Boolean(highlight) && !active;
-    ctx.globalAlpha = active ? 1 : faded ? 0.16 : dense ? 0.84 : 1;
-    ctx.strokeStyle = overlayRouteColour(route.routeIndex, route.routeCount).css;
-    ctx.lineWidth = active ? 5 : dense ? 1.6 : route.routeCount > 6 ? 3.2 : 3.8;
-    ctx.lineCap = "round";
-    ctx.lineJoin = "round";
-    ctx.setLineDash(templateLineDash(route.templateIndex));
-    for (const hop of route.hops) {
-      const points = hop.points ?? [hop.from, hop.to];
-      ctx.beginPath();
-      ctx.moveTo(points[0].x, points[0].y);
-      for (let index = 1; index < points.length; index += 1) {
-        ctx.lineTo(points[index].x, points[index].y);
-      }
-      ctx.stroke();
-    }
-    stack.routeHits.push({
-      templateId: route.templateId,
-      picks: route.picks,
-      hops: route.hops,
-    });
-  }
-  ctx.setLineDash([]);
-  ctx.globalAlpha = 1;
+function renderSticky(count, secondary) {
+  document.getElementById("sticky-secondary-label").textContent = overlayUi.open ? "Layers" : "Over-limit pairs";
+  els.stickyCount.textContent = formatCount(count);
+  els.stickyPairs.textContent = formatCount(secondary);
 }
 
-function measureOverlayGeometry(stack, matches) {
-  const stackRect = stack.getBoundingClientRect();
-  const geometry = new Map();
-  for (const match of matches) {
-    const card = stack.querySelector(`.match-card[data-match-id="${CSS.escape(match.id)}"]`);
-    if (!card) return null;
-    const boxes = {};
-    for (const outcome of OUTCOMES) {
-      const face = card.querySelector(`.outcome[data-outcome="${outcome}"]`);
-      if (!face) return null;
-      const rect = face.getBoundingClientRect();
-      boxes[outcome] = {
-        left: rect.left - stackRect.left,
-        right: rect.right - stackRect.left,
-        top: rect.top - stackRect.top,
-        bottom: rect.bottom - stackRect.top,
-      };
-    }
-    const cardRect = card.getBoundingClientRect();
-    geometry.set(match.id, {
-      boxes,
-      card: {
-        top: cardRect.top - stackRect.top,
-        bottom: cardRect.bottom - stackRect.top,
-      },
-    });
-  }
-  return geometry;
-}
-
-function overlaySkipLane(stack, geometry) {
-  let rightEdge = 0;
-  for (const card of geometry.values()) {
-    for (const outcome of OUTCOMES) {
-      rightEdge = Math.max(rightEdge, card.boxes[outcome].right);
-    }
-  }
-  const width = stack.clientWidth;
-  const left = Math.min(width - 10, rightEdge + 12);
-  const right = Math.max(left + 6, width - 6);
-  return { left, right };
-}
-
-function skippedRowBounds(geometry, matchIds) {
-  return matchIds.map((id) => {
-    const boxes = geometry.get(id)?.boxes;
-    if (!boxes) return null;
-    const faces = OUTCOMES.map((outcome) => boxes[outcome]).filter(Boolean);
-    if (faces.length === 0) return null;
-    return {
-      left: Math.min(...faces.map((box) => box.left)),
-      right: Math.max(...faces.map((box) => box.right)),
-      top: Math.min(...faces.map((box) => box.top)),
-      bottom: Math.max(...faces.map((box) => box.bottom)),
-    };
-  }).filter(Boolean);
-}
-
-function overlayDrawnHops(segments, geometry, overlayIds, laneXs, skipCursor) {
-  if (!segments) return null;
-  const hops = [];
-  segments.forEach((segment, hopIndex) => {
-    const fromCard = geometry.get(segment.fromMatchId);
-    const toCard = geometry.get(segment.toMatchId);
-    const fromBox = fromCard?.boxes?.[segment.from];
-    const toBox = toCard?.boxes?.[segment.to];
-    if (!fromBox || !toBox) return;
-    const inset = Math.min(10, (fromBox.right - fromBox.left) * 0.18);
-    const from = {
-      x: spreadSlots(segment.count, fromBox.left + inset, fromBox.right - inset)[segment.slot],
-      y: fromBox.bottom,
-    };
-    const to = {
-      x: spreadSlots(segment.count, toBox.left + inset, toBox.right - inset)[segment.slot],
-      y: toBox.top,
-    };
-    const skippedIds = skippedOverlayMatchIds(overlayIds, segment.fromMatchId, segment.toMatchId);
-    const laneX = laneXs[skipCursor + hopIndex];
-    const firstSkipped = geometry.get(skippedIds[0]);
-    const lastSkipped = geometry.get(skippedIds[skippedIds.length - 1]);
-    const corridor = skippedIds.length === 0
-      ? {}
-      : {
-          enterY: (fromCard.card.bottom + firstSkipped.card.top) / 2,
-          exitY: (lastSkipped.card.bottom + toCard.card.top) / 2,
-        };
-    hops.push({
-      from,
-      to,
-      points: overlayHopPoints(from, to, skippedRowBounds(geometry, skippedIds), laneX, corridor),
-    });
-  });
-  return hops.length === segments.length ? hops : null;
-}
-
-function distanceToHop(px, py, hop) {
-  const points = hop.points ?? [hop.from, hop.to];
-  let best = Infinity;
-  for (let index = 0; index < points.length - 1; index += 1) {
-    best = Math.min(
-      best,
-      distanceToSegment(px, py, points[index].x, points[index].y, points[index + 1].x, points[index + 1].y),
-    );
-  }
-  return best;
-}
-
-function onOverlayStackClick(event) {
-  if (event.target.closest("button, input, a, select, textarea, label")) return;
-  const stack = event.currentTarget;
-  const rect = stack.getBoundingClientRect();
-  const x = event.clientX - rect.left;
-  const y = event.clientY - rect.top;
-  let best = null;
-  let bestDistance = 10;
-  for (const route of stack.routeHits || []) {
-    for (const hop of route.hops) {
-      const distance = distanceToHop(x, y, hop);
-      if (distance < bestDistance) {
-        bestDistance = distance;
-        best = route;
-      }
-    }
-  }
-  if (!best) return;
-  toggleOverlayRoute(best.templateId, best.picks);
-}
-
-function renderSticky(day) {
-  const template = getTemplate(day, day.activeTemplateId);
-  const analysis = analysePairLimits(template.matches);
-  els.stickyCount.textContent = permutationCount(template.matches).toLocaleString("en-GB");
-  els.stickyPairs.textContent = analysis.pairCount.toLocaleString("en-GB");
-}
-
-function startEdit(match) {
+function startEdit(match, focus = true) {
   editingId = match.id;
   els.matchId.value = match.id;
   els.kickoff.value = match.kickoff;
@@ -1670,7 +1486,7 @@ function startEdit(match) {
   els.formCancel.hidden = false;
   els.destinationField.hidden = true;
   els.formError.hidden = true;
-  els.kickoff.focus();
+  if (focus) els.kickoff.focus();
 }
 
 function resetForm() {
@@ -1691,16 +1507,21 @@ function removeMatch(match) {
   updateDay(markCustom(removeMatchFromDay(currentDay(), match.id)));
 }
 
+function resetDayView() {
+  listState.clear();
+  overlayUi.open = false;
+  overlayUi.checkedIds = null;
+  overlayUi.grouped = null;
+  overlayUi.mutedIds.clear();
+  overlayUi.highlight = null;
+  overlayUi.routePage = 1;
+}
+
 els.datePicker.addEventListener("change", () => {
   const next = els.datePicker.value || toIsoDate();
   state.selectedDate = next;
   persist();
-  listState.clear();
-  overlayUi.open = false;
-  overlayUi.checkedIds = null;
-  overlayUi.mutedIds.clear();
-  overlayUi.highlight = null;
-  overlayUi.page = 1;
+  resetDayView();
   resetForm();
   render();
 });
@@ -1740,36 +1561,66 @@ els.formCancel.addEventListener("click", () => {
 
 els.loadSample.addEventListener("click", () => {
   const day = currentDay();
-  const hasMatches = day.templates.some((template) => template.matches.length > 0) || day.unusedMatches.length > 0;
+  const hasMatches = day.templates.some((template) => template.matches.length > 0) || day.unusedMatches.length > 0 || day.snapshots?.length;
   if (hasMatches) {
-    const ok = window.confirm("Replace this day's matches with the labelled sample day?");
+    const ok = window.confirm("Replace this day's matches and snapshots with the labelled sample day?");
     if (!ok) return;
   }
   resetForm();
-  listState.clear();
-  overlayUi.open = false;
-  overlayUi.checkedIds = null;
-  overlayUi.mutedIds.clear();
-  overlayUi.highlight = null;
-  overlayUi.page = 1;
+  resetDayView();
   updateDay(createSampleDay());
 });
 
 els.clearDay.addEventListener("click", () => {
   const day = currentDay();
-  const hasMatches = day.templates.some((template) => template.matches.length > 0) || day.unusedMatches.length > 0;
+  const hasMatches = day.templates.some((template) => template.matches.length > 0) || day.unusedMatches.length > 0 || day.snapshots?.length;
   if (!hasMatches) return;
-  const ok = window.confirm("Clear every match on this wagering day?");
+  const ok = window.confirm("Clear every match and saved snapshot on this wagering day?");
   if (!ok) return;
   resetForm();
-  listState.clear();
+  resetDayView();
   updateDay(emptyTemplatesDay());
 });
 
-if (!state.selectedDate) {
-  state.selectedDate = toIsoDate();
+function currentPosition() {
+  return {
+    lists: [...listState],
+    overlay: { ...overlayUi, mutedIds: [...overlayUi.mutedIds] },
+    scrollY: window.scrollY,
+    form: {
+      editingId,
+      kickoff: els.kickoff.value,
+      home: els.home.value,
+      away: els.away.value,
+      league: els.league.value,
+      destination: els.destination.value,
+    },
+  };
 }
 
-window.addEventListener("resize", scheduleRouteDraw);
+function resume(position) {
+  const day = currentDay();
+  for (const [id, ui] of position?.lists ?? []) {
+    if (day.templates.some((template) => template.id === id)) listState.set(id, ui);
+  }
+  if (position?.overlay) {
+    Object.assign(overlayUi, position.overlay, { mutedIds: new Set(position.overlay.mutedIds) });
+  }
+  render();
+  const draft = position?.form;
+  if (!draft) return;
+  if (draft.editingId) {
+    const matches = [...day.unusedMatches, ...day.templates.flatMap((template) => template.matches)];
+    const match = matches.find((item) => item.id === draft.editingId);
+    if (!match) return;
+    startEdit(match, false);
+  }
+  for (const key of ["kickoff", "home", "away", "league"]) els[key].value = draft[key] ?? "";
+  if ([...els.destination.options].some((option) => option.value === draft.destination)) {
+    els.destination.value = draft.destination;
+  }
+}
 
-render();
+sideBySide.addEventListener("change", render);
+resume(session.position);
+session.start(currentPosition);
