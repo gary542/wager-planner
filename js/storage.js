@@ -3,7 +3,7 @@ import { createSampleDay, createSampleUnusedMatches } from "./model.js";
 import { emptyTemplatesDay, migrateDay } from "./templates.js";
 
 export const STORAGE_KEY = "gary-wager-planner:v1";
-export const STORAGE_VERSION = 2;
+export const STORAGE_VERSION = 3;
 
 function defaultState() {
   return {
@@ -32,13 +32,14 @@ function migrateStoredDay(day) {
 /**
  * Load planner state. On first visit, seed today with the labelled sample day.
  * Stage 1/2 saves are migrated so existing matches become Template 1.
+ * Version 3 keeps odds as decimal strings and adds a blank stake on each template.
  * @param {Storage} storage
  */
 export function loadState(storage) {
   const parsed = readRaw(storage);
   const today = toIsoDate();
 
-  if (!parsed || (parsed.version !== 1 && parsed.version !== 2) || typeof parsed.days !== "object" || parsed.days === null) {
+  if (!parsed || (parsed.version !== 1 && parsed.version !== 2 && parsed.version !== 3) || typeof parsed.days !== "object" || parsed.days === null) {
     const state = defaultState();
     state.days[today] = migrateStoredDay(createSampleDay());
     saveState(storage, state);

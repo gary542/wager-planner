@@ -29,8 +29,20 @@ import {
   updateMatchDetails,
   updateMatchOdds,
   updateTemplateMatches,
+  updateTemplateStake,
 } from "./templates.js";
-import { formatPermutationOdds, parseOdds, permutationOddsTotal } from "./odds.js";
+import {
+  displayOdds,
+  formatAddedReturn,
+  formatBookmakerReturn,
+  formatPermutationOdds,
+  formatPounds,
+  parseOdds,
+  parseStake,
+  permutationOddsTotal,
+  permutationReturns,
+  storedOddsValue,
+} from "./odds.js";
 import { unusedOutcomesForTemplate } from "./unusedOutcomes.js";
 import {
   assignSegmentSlots,
@@ -108,6 +120,134 @@ function updateDay(day) {
   setDay(state, state.selectedDate, day);
   persist();
   render();
+}
+
+function fillAccaMoney(block, matches, picks, stake) {
+  const total = permutationOddsTotal(matches, picks);
+  const result = permutationReturns(matches, picks, stake);
+  const lines = [
+    [formatPermutationOdds(total), !total.complete],
+    [formatAddedReturn(result), !result.complete],
+    [formatBookmakerReturn(result), !result.complete],
+  ];
+  block.replaceChildren();
+  for (const [text, incomplete] of lines) {
+    const row = document.createElement("span");
+    row.className = incomplete ? "perm-odds is-incomplete" : "perm-odds";
+    row.textContent = text;
+    block.append(row);
+  }
+}
+
+function accaMoneyBlock(matches, picks, stake) {
+  const block = document.createElement("span");
+  block.className = "acca-money";
+  block.dataset.picks = picks.join("");
+  fillAccaMoney(block, matches, picks, stake);
+  return block;
+}
+
+function templateStakeTotals(template) {
+  const stake = parseStake(template.stake);
+  const count = permutationCount(template.matches);
+  if (stake == null) {
+    return {
+      outlay: "Total outlay: incomplete",
+      added: "Total return (added odds): incomplete",
+      bookmaker: "Total bookmaker return: incomplete",
+      complete: false,
+    };
+  }
+  if (count === 0) {
+    return {
+      outlay: `Total outlay: ${formatPounds(0)}`,
+      added: "Total return (added odds): incomplete",
+      bookmaker: "Total bookmaker return: incomplete",
+      complete: false,
+    };
+  }
+
+  let added = 0;
+  let bookmaker = 0;
+  for (const picks of iteratePermutations(template.matches)) {
+    const result = permutationReturns(template.matches, picks, template.stake);
+    if (!result.complete) {
+      return {
+        outlay: `Total outlay: ${formatPounds(stake * count)}`,
+        added: "Total return (added odds): incomplete",
+        bookmaker: "Total bookmaker return: incomplete",
+        complete: false,
+      };
+    }
+    added += result.addedReturn;
+    bookmaker += result.bookmakerReturn;
+  }
+
+  return {
+    outlay: `Total outlay: ${formatPounds(stake * count)}`,
+    added: `Total return (added odds): ${formatPounds(added)}`,
+    bookmaker: `Total bookmaker return: ${formatPounds(bookmaker)}`,
+    complete: true,
+  };
+}
+
+function fillStakeFigures(figures, template) {
+  const totals = templateStakeTotals(template);
+  figures.replaceChildren();
+  for (const text of [totals.outlay, totals.added, totals.bookmaker]) {
+    const line = document.createElement("p");
+    line.className = totals.complete || text.startsWith("Total outlay: £") ? "stake-figure" : "stake-figure is-incomplete";
+    line.textContent = text;
+    figures.append(line);
+  }
+}
+
+function renderStakePanel(template) {
+  const wrap = document.createElement("div");
+  wrap.className = "stake-panel";
+  wrap.dataset.templateId = template.id;
+
+  const label = document.createElement("label");
+  label.className = "stake-field";
+  const caption = document.createElement("span");
+  caption.textContent = "Stake (£)";
+  const input = document.createElement("input");
+  input.type = "text";
+  input.inputMode = "decimal";
+  input.className = "stake-input";
+  input.autocomplete = "off";
+  input.placeholder = "0.00";
+  input.value = template.stake ?? "";
+  input.setAttribute("aria-label", `Stake in pounds for ${template.name}`);
+  input.addEventListener("input", () => {
+    const next = updateTemplateStake(currentDay(), template.id, input.value);
+    setDay(state, state.selectedDate, next);
+    persist();
+    refreshStakeFigures(template.id);
+  });
+  label.append(caption, input);
+
+  const hint = document.createElement("p");
+  hint.className = "hint";
+  hint.textContent = "This stake applies to every acca line in this template. Total outlay is the stake times the number of accas.";
+
+  const figures = document.createElement("div");
+  figures.className = "stake-figures";
+  fillStakeFigures(figures, getTemplate(currentDay(), template.id));
+
+  wrap.append(label, hint, figures);
+  return wrap;
+}
+
+function refreshStakeFigures(templateId) {
+  const day = currentDay();
+  const template = getTemplate(day, templateId);
+  const panel = document.querySelector(`.template-panel[data-template-id="${CSS.escape(templateId)}"]`);
+  const figures = panel?.querySelector(".stake-figures");
+  if (figures) fillStakeFigures(figures, template);
+  panel?.querySelectorAll(".acca-money").forEach((block) => {
+    fillAccaMoney(block, template.matches, [...(block.dataset.picks || "")], template.stake);
+  });
 }
 
 function markCustom(day) {
@@ -267,7 +407,7 @@ function renderTemplates(day) {
     tab.textContent = template.name;
     tab.addEventListener("click", () => {
       overlayUi.open = false;
-      updateDay({ ...day, activeTemplateId: template.id });
+      updateDay({ ...currentDay(), activeTemplateId: template.id });
     });
     els.templateTabs.append(tab);
     const panel = renderTemplatePanel(day, template);
@@ -305,7 +445,7 @@ function renderTemplatePanel(day, template) {
   heading.textContent = template.name;
   const hint = document.createElement("p");
   hint.className = "hint";
-  hint.textContent = "W = home win · D = draw · L = away win. Type odds under each outcome. The same match keeps those odds in every template. A marked outcome shares more than 3 permutations with an outcome from another match.";
+  hint.textContent = "W = home win · D = draw · L = away win. Type odds under each outcome as a fraction such as 5/2, or as a decimal. Odds show as fractions. The same match keeps those odds in every template. A marked outcome shares more than 3 permutations with an outcome from another match.";
   head.append(heading, hint);
 
   const list = document.createElement("div");
@@ -328,6 +468,7 @@ function renderTemplatePanel(day, template) {
 
   panel.append(
     head,
+    renderStakePanel(template),
     renderRouteControls(template, route),
     list,
     renderRouteList(template, route),
@@ -363,16 +504,14 @@ function renderRouteControls(template, route) {
     heading.append(colourSwatch(route.index, route.total), document.createTextNode(formatRouteLabel(route.index, route.total)));
     label.hidden = true;
     path.textContent = formatRouteText(template.matches, route.picks);
-    const total = permutationOddsTotal(template.matches, route.picks);
-    odds.textContent = formatPermutationOdds(total);
-    if (!total.complete) odds.classList.add("is-incomplete");
+    odds.replaceChildren(accaMoneyBlock(template.matches, route.picks, template.stake));
     summary.append(heading, path, odds);
   } else {
     path.textContent =
       route.total === 0
         ? "No route to show."
         : "Every current route is drawn. Highlight one to follow its colour, outcomes, and Total odds.";
-    odds.textContent = "Total odds: —";
+    odds.textContent = "Total odds, returns, and bookmaker returns are shown on each route.";
     summary.append(label, path, odds);
   }
 
@@ -439,12 +578,7 @@ function renderRouteList(template, highlight) {
     const text = document.createElement("span");
     text.className = "route-text-path";
     text.textContent = formatRouteText(template.matches, picks);
-    const odds = document.createElement("span");
-    odds.className = "perm-odds";
-    const total = permutationOddsTotal(template.matches, picks);
-    odds.textContent = formatPermutationOdds(total);
-    if (!total.complete) odds.classList.add("is-incomplete");
-    button.append(title, text, odds);
+    button.append(title, text, accaMoneyBlock(template.matches, picks, template.stake));
     button.addEventListener("click", () => toggleRoute(template.id, routeIndex));
     item.append(button);
     list.append(item);
@@ -537,10 +671,10 @@ function renderMatchCard(day, template, match, matchIndex, analysis, route) {
     const odds = document.createElement("input");
     odds.className = "odds-input";
     odds.type = "text";
-    odds.inputMode = "decimal";
+    odds.inputMode = "text";
     odds.autocomplete = "off";
-    odds.placeholder = "Odds";
-    odds.value = match.odds?.[outcome] ?? "";
+    odds.placeholder = "5/2";
+    odds.value = displayOdds(match.odds?.[outcome] ?? "");
     odds.dataset.matchId = match.id;
     odds.dataset.outcome = outcome;
     odds.setAttribute("aria-label", `Odds for ${outcome}, ${OUTCOME_LABELS[outcome]} for ${matchLabel(match)}`);
@@ -555,14 +689,14 @@ function renderMatchCard(day, template, match, matchIndex, analysis, route) {
     });
     odds.addEventListener("blur", () => {
       const parsed = parseOdds(odds.value);
-      if (parsed != null && odds.value.includes("/")) {
-        odds.value = String(parsed);
-        const next = updateMatchOdds(currentDay(), match.id, outcome, odds.value);
-        setDay(state, state.selectedDate, next);
-        persist();
-        refreshOddsFields(match.id, outcome, odds);
-        refreshPermutationOdds();
-      }
+      if (parsed == null) return;
+      const stored = storedOddsValue(odds.value);
+      odds.value = displayOdds(stored);
+      const next = updateMatchOdds(currentDay(), match.id, outcome, stored);
+      setDay(state, state.selectedDate, next);
+      persist();
+      refreshOddsFields(match.id, outcome, odds);
+      refreshPermutationOdds();
     });
 
     box.append(button, odds);
@@ -635,7 +769,7 @@ function renderUnusedOutcomes(template) {
     for (const item of group.outcomes) {
       const row = document.createElement("li");
       const parsed = parseOdds(item.odds);
-      const oddsText = parsed == null ? "" : ` · odds ${item.odds}`;
+      const oddsText = parsed == null ? "" : ` · odds ${displayOdds(item.odds)}`;
       row.textContent = `${item.outcome} ${OUTCOME_LABELS[item.outcome]}${oddsText}`;
       outcomes.append(row);
     }
@@ -785,7 +919,7 @@ function renderPermutations(template, analysis, route) {
   listWrap.className = "perm-list-wrap";
   const hint = document.createElement("p");
   hint.className = "hint";
-  hint.textContent = "Each permutation has the same colour as its route. Tap a permutation to highlight that route, and tap it again to clear the highlight. Total odds add the prices of the outcomes on that line. Marked outcomes share more than 3 permutations with another outcome on that same line.";
+  hint.textContent = "Each permutation has the same colour as its route. Tap a permutation to highlight that route, and tap it again to clear the highlight. Total odds add the prices of the outcomes on that line and show that sum as a fraction. Return (added odds) uses that sum. Bookmaker return multiplies the prices. Marked outcomes share more than 3 permutations with another outcome on that same line.";
   const status = document.createElement("p");
   status.className = "hint";
   const page = getPermutationPage(matches, ui.page, DEFAULT_PAGE_SIZE);
@@ -820,11 +954,7 @@ function renderPermutations(template, analysis, route) {
       }
       row.append(chip);
     });
-    const oddsLine = document.createElement("p");
-    oddsLine.className = "perm-odds";
-    const total = permutationOddsTotal(matches, picks);
-    oddsLine.textContent = formatPermutationOdds(total);
-    if (!total.complete) oddsLine.classList.add("is-incomplete");
+    const oddsLine = accaMoneyBlock(matches, picks, template.stake);
     const selected = route?.index === routeIndex;
     item.dataset.picks = picks.join("");
     item.className = selected ? "is-selected-route" : "";
@@ -880,26 +1010,14 @@ function refreshOddsFields(matchId, outcome, source) {
 function refreshPermutationOdds() {
   const day = currentDay();
   for (const template of day.templates) {
-    const panel = document.querySelector(`.template-panel[data-template-id="${CSS.escape(template.id)}"]`);
-    const list = panel?.querySelector(".perm-list");
-    if (list) {
-      list.querySelectorAll("li").forEach((item) => {
-        const picks = [...(item.dataset.picks || "")];
-        const total = permutationOddsTotal(template.matches, picks);
-        const oddsLine = item.querySelector(".perm-odds");
-        if (!oddsLine) return;
-        oddsLine.textContent = formatPermutationOdds(total);
-        oddsLine.classList.toggle("is-incomplete", !total.complete);
-      });
-    }
-    const routeOdds = panel?.querySelector(".route-odds");
-    const route = currentHighlight(template);
-    if (routeOdds && route.picks) {
-      const total = permutationOddsTotal(template.matches, route.picks);
-      routeOdds.textContent = formatPermutationOdds(total);
-      routeOdds.classList.toggle("is-incomplete", !total.complete);
-    }
+    refreshStakeFigures(template.id);
   }
+  const overlay = document.querySelector(".overlay-panel");
+  overlay?.querySelectorAll(".acca-money").forEach((block) => {
+    const template = getTemplate(day, block.dataset.templateId);
+    if (!template) return;
+    fillAccaMoney(block, template.matches, [...(block.dataset.picks || "")], template.stake);
+  });
 }
 
 function scheduleRouteDraw() {
@@ -1145,11 +1263,8 @@ function renderOverlayPanel(day) {
     const path = document.createElement("p");
     path.className = "route-path";
     path.textContent = formatRouteText(template.matches, highlight.picks);
-    const odds = document.createElement("p");
-    odds.className = "route-odds perm-odds";
-    const total = permutationOddsTotal(template.matches, highlight.picks);
-    odds.textContent = formatPermutationOdds(total);
-    if (!total.complete) odds.classList.add("is-incomplete");
+    const odds = accaMoneyBlock(template.matches, highlight.picks, template.stake);
+    odds.dataset.templateId = template.id;
     summary.append(summaryText, path, odds);
   } else {
     summaryText.textContent =
@@ -1230,7 +1345,7 @@ function renderOverlayMatchCard(day, match, checked) {
 
     const odds = document.createElement("p");
     odds.className = "odds-readout";
-    odds.textContent = match.odds?.[outcome] ? match.odds[outcome] : "Odds";
+    odds.textContent = displayOdds(match.odds?.[outcome]) || "Odds";
     box.append(face, odds);
     outcomes.append(box);
   }
@@ -1296,11 +1411,8 @@ function renderOverlayRouteList(day, checked, highlight) {
     const text = document.createElement("span");
     text.className = "route-text-path";
     text.textContent = formatRouteText(entry.template.matches, entry.picks);
-    const odds = document.createElement("span");
-    odds.className = "perm-odds";
-    const total = permutationOddsTotal(entry.template.matches, entry.picks);
-    odds.textContent = formatPermutationOdds(total);
-    if (!total.complete) odds.classList.add("is-incomplete");
+    const odds = accaMoneyBlock(entry.template.matches, entry.picks, entry.template.stake);
+    odds.dataset.templateId = entry.template.id;
     button.append(title, text, odds);
     button.addEventListener("click", () => toggleOverlayRoute(entry.template.id, entry.picks));
     item.append(button);

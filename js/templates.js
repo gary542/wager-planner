@@ -7,10 +7,11 @@ export function templateName(index) {
   return `Template ${index + 1}`;
 }
 
-export function createTemplate(matches = [], index = 0) {
+export function createTemplate(matches = [], index = 0, stake = "") {
   return {
     id: createId(),
     name: templateName(index),
+    stake: String(stake ?? "").trim(),
     matches: sortMatches(matches.map((match) => createMatch(match))),
   };
 }
@@ -134,6 +135,7 @@ export function normaliseTemplatesDay(day) {
   const templates = (synced.templates ?? []).map((template, index) => ({
     id: template.id || createId(),
     name: template.name || templateName(index),
+    stake: String(template.stake ?? "").trim(),
     matches: sortMatches((template.matches ?? []).map((match) => createMatch(match))),
   }));
 
@@ -209,6 +211,16 @@ export function updateMatchOdds(day, matchId, outcome, raw) {
       }),
     ),
   );
+}
+
+/** Stake belongs to one template and applies to every acca line in it. */
+export function updateTemplateStake(day, templateId, raw) {
+  return normaliseTemplatesDay({
+    ...day,
+    templates: day.templates.map((template) =>
+      template.id === templateId ? { ...template, stake: String(raw ?? "").trim() } : template,
+    ),
+  });
 }
 
 export function addMatchToTemplate(day, templateId, matchInput) {

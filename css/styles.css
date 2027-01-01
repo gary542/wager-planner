@@ -675,6 +675,58 @@ h3 {
   color: #92400e;
 }
 
+.acca-money {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+  margin-top: 0.35rem;
+}
+
+.acca-money .perm-odds {
+  margin: 0;
+}
+
+.stake-panel {
+  display: grid;
+  gap: 0.55rem;
+  margin-top: 0.85rem;
+  padding: 0.75rem 0.85rem;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: #fff;
+}
+
+.stake-field {
+  display: grid;
+  gap: 0.3rem;
+  max-width: 12rem;
+  font-weight: 700;
+}
+
+.stake-input {
+  min-height: var(--tap);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 0.35rem 0.55rem;
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+}
+
+.stake-figures {
+  display: grid;
+  gap: 0.2rem;
+}
+
+.stake-figure {
+  margin: 0;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.stake-figure.is-incomplete {
+  color: #92400e;
+}
+
 .pair-count {
   margin: 0;
   font-weight: 800;
