@@ -5,6 +5,7 @@ import {
   OUTCOME_LABELS,
   OUTCOMES,
   getPermutationPage,
+  iteratePermutations,
   permutationCount,
   permutationExplanation,
 } from "./permutations.js";
@@ -31,6 +32,16 @@ import {
 } from "./templates.js";
 import { formatPermutationOdds, parseOdds, permutationOddsTotal } from "./odds.js";
 import { unusedOutcomesForTemplate } from "./unusedOutcomes.js";
+import {
+  assignSegmentSlots,
+  formatRouteCountLabel,
+  formatRouteLabel,
+  formatRouteText,
+  permutationAt,
+  resolveHighlight,
+  routeColour,
+  spreadSlots,
+} from "./routes.js";
 
 const storage = window.localStorage;
 let state = loadState(storage);
@@ -84,9 +95,62 @@ function markCustom(day) {
 
 function listUi(templateId) {
   if (!listState.has(templateId)) {
-    listState.set(templateId, { open: false, page: 1 });
+    listState.set(templateId, { open: false, page: 1, routePage: 1, routePicks: null });
   }
   return listState.get(templateId);
+}
+
+function currentHighlight(template) {
+  const ui = listUi(template.id);
+  const route = resolveHighlight(template.matches, ui.routePicks);
+  ui.routePicks = route.picks;
+  return route;
+}
+
+function colourSwatch(index, total) {
+  const swatch = document.createElement("span");
+  swatch.className = "route-swatch";
+  swatch.style.background = routeColour(index, total).css;
+  swatch.setAttribute("aria-hidden", "true");
+  return swatch;
+}
+
+function highlightRoute(templateId, index) {
+  const day = currentDay();
+  const template = getTemplate(day, templateId);
+  const picks = permutationAt(template.matches, index);
+  if (!picks) return;
+  const ui = listUi(templateId);
+  ui.routePicks = picks;
+  ui.page = Math.floor(index / DEFAULT_PAGE_SIZE) + 1;
+  ui.routePage = Math.floor(index / DEFAULT_PAGE_SIZE) + 1;
+  render();
+}
+
+function toggleRoute(templateId, index) {
+  const day = currentDay();
+  const template = getTemplate(day, templateId);
+  const highlight = currentHighlight(template);
+  if (highlight.index === index) {
+    listUi(templateId).routePicks = null;
+    render();
+    return;
+  }
+  highlightRoute(templateId, index);
+}
+
+function stepRoute(templateId, delta) {
+  const day = currentDay();
+  const template = getTemplate(day, templateId);
+  const highlight = currentHighlight(template);
+  if (highlight.total === 0) return;
+  if (highlight.index < 0) {
+    highlightRoute(templateId, delta < 0 ? highlight.total - 1 : 0);
+    return;
+  }
+  const next = highlight.index + delta;
+  if (next < 0 || next >= highlight.total) return;
+  highlightRoute(templateId, next);
 }
 
 function matchLabel(match) {
@@ -102,6 +166,7 @@ function render() {
   renderUnused(day);
   renderTemplates(day);
   renderSticky(day);
+  scheduleRouteDraw();
 }
 
 function renderDestinationOptions(day) {
@@ -184,6 +249,7 @@ function renderTemplates(day) {
 
 function renderTemplatePanel(day, template) {
   const analysis = analysePairLimits(template.matches);
+  const route = currentHighlight(template);
   const panel = document.createElement("section");
   panel.className = "panel template-panel";
   panel.dataset.templateId = template.id;
@@ -200,7 +266,7 @@ function renderTemplatePanel(day, template) {
   head.append(heading, hint);
 
   const list = document.createElement("div");
-  list.className = "match-list";
+  list.className = "match-list route-stack";
   if (template.matches.length === 0) {
     const empty = document.createElement("p");
     empty.className = "empty";
@@ -208,22 +274,165 @@ function renderTemplatePanel(day, template) {
     list.append(empty);
   } else {
     template.matches.forEach((match, matchIndex) => {
-      list.append(renderMatchCard(day, template, match, matchIndex, analysis));
+      list.append(renderMatchCard(day, template, match, matchIndex, analysis, route));
     });
+    const arrows = document.createElement("canvas");
+    arrows.className = "route-arrows";
+    arrows.setAttribute("aria-hidden", "true");
+    list.append(arrows);
+    list.addEventListener("click", (event) => onRouteStackClick(event, template.id));
   }
 
   panel.append(
     head,
+    renderRouteControls(template, route),
     list,
+    renderRouteList(template, route),
     renderUnusedOutcomes(template),
     renderExchangePanel(day, template),
     renderPairPanel(template.matches, analysis),
-    renderPermutations(template, analysis),
+    renderPermutations(template, analysis, route),
   );
   return panel;
 }
 
-function renderMatchCard(day, template, match, matchIndex, analysis) {
+function renderRouteControls(template, route) {
+  const wrap = document.createElement("div");
+  wrap.className = "route-controls";
+
+  const label = document.createElement("p");
+  label.className = "route-label";
+  label.textContent =
+    route.index >= 0 ? formatRouteLabel(route.index, route.total) : formatRouteCountLabel(route.total);
+
+  const path = document.createElement("p");
+  path.className = "route-path";
+  const odds = document.createElement("p");
+  odds.className = "route-odds perm-odds";
+
+  const summary = document.createElement("div");
+  summary.className = "route-summary";
+  summary.setAttribute("aria-live", "polite");
+
+  if (route.picks) {
+    const heading = document.createElement("p");
+    heading.className = "route-highlight-heading";
+    heading.append(colourSwatch(route.index, route.total), document.createTextNode(formatRouteLabel(route.index, route.total)));
+    label.hidden = true;
+    path.textContent = formatRouteText(template.matches, route.picks);
+    const total = permutationOddsTotal(template.matches, route.picks);
+    odds.textContent = formatPermutationOdds(total);
+    if (!total.complete) odds.classList.add("is-incomplete");
+    summary.append(heading, path, odds);
+  } else {
+    path.textContent =
+      route.total === 0
+        ? "No route to show."
+        : "Every current route is drawn. Highlight one to follow its colour, outcomes, and Total odds.";
+    odds.textContent = "Total odds: —";
+    summary.append(label, path, odds);
+  }
+
+  const actions = document.createElement("div");
+  actions.className = "route-actions";
+  const prev = document.createElement("button");
+  prev.type = "button";
+  prev.className = "btn btn-secondary";
+  prev.textContent = "Previous route";
+  prev.disabled = route.total === 0 || route.index === 0;
+  prev.addEventListener("click", () => stepRoute(template.id, -1));
+  const next = document.createElement("button");
+  next.type = "button";
+  next.className = "btn btn-secondary";
+  next.textContent = "Next route";
+  next.disabled = route.total === 0 || route.index === route.total - 1;
+  next.addEventListener("click", () => stepRoute(template.id, 1));
+  actions.append(prev, next);
+
+  wrap.append(summary, actions);
+  return wrap;
+}
+
+function renderRouteList(template, highlight) {
+  const wrap = document.createElement("div");
+  wrap.className = "route-list-block";
+  const heading = document.createElement("h3");
+  heading.textContent = "Route list";
+  const hint = document.createElement("p");
+  hint.className = "hint";
+  hint.textContent = "Each route has its own colour. Tap a route to highlight it, and tap it again to show every route equally.";
+  wrap.append(heading, hint);
+
+  const ui = listUi(template.id);
+  const page = getPermutationPage(template.matches, ui.routePage, DEFAULT_PAGE_SIZE);
+  ui.routePage = page.page;
+  const status = document.createElement("p");
+  status.className = "hint";
+  status.textContent =
+    page.total === 0
+      ? "No routes to show."
+      : `Showing ${page.start.toLocaleString("en-GB")}–${page.end.toLocaleString("en-GB")} of ${page.total.toLocaleString("en-GB")}.`;
+  wrap.append(status);
+
+  if (page.total === 0) return wrap;
+
+  const list = document.createElement("ol");
+  list.className = "route-text-list";
+  page.items.forEach((picks, index) => {
+    const routeIndex = page.start - 1 + index;
+    const selected = highlight.index === routeIndex;
+    const item = document.createElement("li");
+    item.className = selected ? "is-selected-route" : "";
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "route-text-button";
+    button.setAttribute("aria-pressed", selected ? "true" : "false");
+    const title = document.createElement("span");
+    title.className = "route-text-title";
+    title.append(
+      colourSwatch(routeIndex, page.total),
+      document.createTextNode(formatRouteLabel(routeIndex, page.total)),
+    );
+    const text = document.createElement("span");
+    text.className = "route-text-path";
+    text.textContent = formatRouteText(template.matches, picks);
+    const odds = document.createElement("span");
+    odds.className = "perm-odds";
+    const total = permutationOddsTotal(template.matches, picks);
+    odds.textContent = formatPermutationOdds(total);
+    if (!total.complete) odds.classList.add("is-incomplete");
+    button.append(title, text, odds);
+    button.addEventListener("click", () => toggleRoute(template.id, routeIndex));
+    item.append(button);
+    list.append(item);
+  });
+
+  const pager = document.createElement("div");
+  pager.className = "pager";
+  const prev = document.createElement("button");
+  prev.type = "button";
+  prev.className = "btn btn-secondary";
+  prev.textContent = "Previous";
+  prev.disabled = page.page <= 1;
+  prev.addEventListener("click", () => {
+    ui.routePage -= 1;
+    render();
+  });
+  const next = document.createElement("button");
+  next.type = "button";
+  next.className = "btn btn-secondary";
+  next.textContent = "Next";
+  next.disabled = page.pageCount === 0 || page.page >= page.pageCount;
+  next.addEventListener("click", () => {
+    ui.routePage += 1;
+    render();
+  });
+  pager.append(prev, next);
+  wrap.append(list, pager);
+  return wrap;
+}
+
+function renderMatchCard(day, template, match, matchIndex, analysis, route) {
   const overLimitMatch = matchInOverLimitPairs(template, match.id);
   const card = document.createElement("article");
   card.className = overLimitMatch ? "match-card is-over-limit-match" : "match-card";
@@ -249,17 +458,25 @@ function renderMatchCard(day, template, match, matchIndex, analysis) {
   for (const outcome of OUTCOMES) {
     const on = match.outcomes[outcome] !== false;
     const overLimit = on && analysis.markedKeys.has(outcomeKey(matchIndex, outcome));
+    const onRoute = Boolean(route?.picks) && route.picks[matchIndex] === outcome;
     const box = document.createElement("div");
-    box.className = "outcome-box";
+    box.className = onRoute ? "outcome-box is-on-route" : "outcome-box";
+    box.dataset.outcome = outcome;
 
     const button = document.createElement("button");
     button.type = "button";
-    button.className = overLimit ? "outcome is-over-limit" : "outcome";
+    button.className = [
+      "outcome",
+      overLimit ? "is-over-limit" : "",
+      onRoute ? "is-on-route" : "",
+    ]
+      .filter(Boolean)
+      .join(" ");
     button.dataset.outcome = outcome;
     button.setAttribute("aria-pressed", on ? "true" : "false");
     button.setAttribute(
       "aria-label",
-      `${outcome}, ${OUTCOME_LABELS[outcome]} for ${matchLabel(match)}, ${on ? "included" : "turned off"}${overLimit ? ", over the repeat limit" : ""}`,
+      `${outcome}, ${OUTCOME_LABELS[outcome]} for ${matchLabel(match)}, ${on ? "included" : "turned off"}${overLimit ? ", over the repeat limit" : ""}${onRoute ? ", on the current route" : ""}`,
     );
     button.textContent = outcome;
     if (overLimit) {
@@ -427,7 +644,6 @@ function renderExchangePanel(day, template) {
   button.addEventListener("click", () => {
     try {
       const next = exchangeMatch(currentDay(), template.id, outSelect.value, inSelect.value);
-      listState.clear();
       updateDay({ ...next, isSample: currentDay().isSample });
     } catch (error) {
       window.alert(error.message);
@@ -486,7 +702,7 @@ function renderPairPanel(matches, analysis) {
   return wrap;
 }
 
-function renderPermutations(template, analysis) {
+function renderPermutations(template, analysis, route) {
   const matches = template.matches;
   const ui = listUi(template.id);
   const wrap = document.createElement("div");
@@ -526,7 +742,7 @@ function renderPermutations(template, analysis) {
   listWrap.className = "perm-list-wrap";
   const hint = document.createElement("p");
   hint.className = "hint";
-  hint.textContent = "Total odds add the prices of the outcomes on that line. Marked outcomes share more than 3 permutations with another outcome on that same line.";
+  hint.textContent = "Each permutation has the same colour as its route. Tap a permutation to highlight that route, and tap it again to clear the highlight. Total odds add the prices of the outcomes on that line. Marked outcomes share more than 3 permutations with another outcome on that same line.";
   const status = document.createElement("p");
   status.className = "hint";
   const page = getPermutationPage(matches, ui.page, DEFAULT_PAGE_SIZE);
@@ -540,9 +756,13 @@ function renderPermutations(template, analysis) {
   list.className = "perm-list";
   page.items.forEach((picks, index) => {
     const item = document.createElement("li");
+    const routeIndex = page.start - 1 + index;
     const label = document.createElement("div");
     label.className = "perm-index";
-    label.textContent = `Permutation ${(page.start + index).toLocaleString("en-GB")}`;
+    label.append(
+      colourSwatch(routeIndex, page.total),
+      document.createTextNode(`Permutation ${(page.start + index).toLocaleString("en-GB")}`),
+    );
     const row = document.createElement("div");
     row.className = "perm-picks";
     const marks = permutationRowMarks(picks, analysis.pairKeys);
@@ -562,8 +782,20 @@ function renderPermutations(template, analysis) {
     const total = permutationOddsTotal(matches, picks);
     oddsLine.textContent = formatPermutationOdds(total);
     if (!total.complete) oddsLine.classList.add("is-incomplete");
+    const selected = route?.index === routeIndex;
     item.dataset.picks = picks.join("");
-    item.append(label, row, oddsLine);
+    item.className = selected ? "is-selected-route" : "";
+    item.addEventListener("click", (event) => {
+      if (event.target.closest("button")) return;
+      toggleRoute(template.id, routeIndex);
+    });
+    const show = document.createElement("button");
+    show.type = "button";
+    show.className = "btn btn-secondary perm-route-button";
+    show.textContent = selected ? "Clear highlight" : "Highlight this route";
+    show.setAttribute("aria-pressed", selected ? "true" : "false");
+    show.addEventListener("click", () => toggleRoute(template.id, routeIndex));
+    item.append(label, row, oddsLine, show);
     list.append(item);
   });
 
@@ -607,16 +839,172 @@ function refreshPermutationOdds() {
   for (const template of day.templates) {
     const panel = document.querySelector(`.template-panel[data-template-id="${CSS.escape(template.id)}"]`);
     const list = panel?.querySelector(".perm-list");
-    if (!list) continue;
-    list.querySelectorAll("li").forEach((item) => {
-      const picks = [...(item.dataset.picks || "")];
-      const total = permutationOddsTotal(template.matches, picks);
-      const oddsLine = item.querySelector(".perm-odds");
-      if (!oddsLine) return;
-      oddsLine.textContent = formatPermutationOdds(total);
-      oddsLine.classList.toggle("is-incomplete", !total.complete);
-    });
+    if (list) {
+      list.querySelectorAll("li").forEach((item) => {
+        const picks = [...(item.dataset.picks || "")];
+        const total = permutationOddsTotal(template.matches, picks);
+        const oddsLine = item.querySelector(".perm-odds");
+        if (!oddsLine) return;
+        oddsLine.textContent = formatPermutationOdds(total);
+        oddsLine.classList.toggle("is-incomplete", !total.complete);
+      });
+    }
+    const routeOdds = panel?.querySelector(".route-odds");
+    const route = currentHighlight(template);
+    if (routeOdds && route.picks) {
+      const total = permutationOddsTotal(template.matches, route.picks);
+      routeOdds.textContent = formatPermutationOdds(total);
+      routeOdds.classList.toggle("is-incomplete", !total.complete);
+    }
   }
+}
+
+function scheduleRouteDraw() {
+  requestAnimationFrame(() => {
+    drawAllRoutes();
+    requestAnimationFrame(drawAllRoutes);
+  });
+}
+
+function drawAllRoutes() {
+  const day = currentDay();
+  for (const template of day.templates) {
+    const panel = document.querySelector(`.template-panel[data-template-id="${CSS.escape(template.id)}"]`);
+    if (!panel || panel.getClientRects().length === 0) continue;
+    drawTemplateRoute(panel, template);
+  }
+}
+
+function drawTemplateRoute(panel, template) {
+  const stack = panel.querySelector(".route-stack");
+  const canvas = stack?.querySelector(".route-arrows");
+  if (!stack || !canvas) return;
+
+  const routes = [...iteratePermutations(template.matches)];
+
+  const width = stack.clientWidth;
+  const height = stack.clientHeight;
+  const ratio = window.devicePixelRatio || 1;
+  canvas.width = Math.max(1, Math.round(width * ratio));
+  canvas.height = Math.max(1, Math.round(height * ratio));
+  canvas.style.width = `${width}px`;
+  canvas.style.height = `${height}px`;
+  const ctx = canvas.getContext("2d");
+  ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
+  ctx.clearRect(0, 0, width, height);
+  stack.routeHits = [];
+
+  if (routes.length === 0 || template.matches.length < 2) return;
+
+  const geometry = measureRouteGeometry(stack, template.matches);
+  if (!geometry) return;
+
+  const segments = assignSegmentSlots(routes);
+  const highlight = currentHighlight(template);
+  const drawn = routes.map((picks, routeIndex) => ({
+    routeIndex,
+    hops: routeHops(segments[routeIndex], geometry),
+  }));
+
+  const paintOrder = drawn.filter((route) => route.routeIndex !== highlight.index);
+  const highlighted = drawn.find((route) => route.routeIndex === highlight.index);
+  if (highlighted) paintOrder.push(highlighted);
+
+  for (const route of paintOrder) {
+    if (!route.hops) continue;
+    const colour = routeColour(route.routeIndex, routes.length).css;
+    const active = route.routeIndex === highlight.index;
+    const faded = highlight.index >= 0 && !active;
+    const dense = routes.length > 24;
+    ctx.globalAlpha = active ? 1 : faded ? 0.18 : dense ? 0.84 : 1;
+    ctx.strokeStyle = colour;
+    ctx.lineWidth = active ? 5 : dense ? 1.6 : routes.length > 6 ? 3.2 : 3.8;
+    ctx.lineCap = "round";
+    for (const hop of route.hops) {
+      ctx.beginPath();
+      ctx.moveTo(hop.from.x, hop.from.y);
+      ctx.lineTo(hop.to.x, hop.to.y);
+      ctx.stroke();
+    }
+    stack.routeHits.push({ routeIndex: route.routeIndex, hops: route.hops });
+  }
+  ctx.globalAlpha = 1;
+}
+
+function measureRouteGeometry(stack, matches) {
+  const stackRect = stack.getBoundingClientRect();
+  const cards = matches.map((match) => stack.querySelector(`.match-card[data-match-id="${CSS.escape(match.id)}"]`));
+  if (cards.some((card) => !card)) return null;
+
+  return cards.map((card) => {
+    const boxes = {};
+    for (const outcome of OUTCOMES) {
+      const button = card.querySelector(`.outcome[data-outcome="${outcome}"]`);
+      if (!button) return null;
+      const rect = button.getBoundingClientRect();
+      boxes[outcome] = {
+        left: rect.left - stackRect.left,
+        right: rect.right - stackRect.left,
+        top: rect.top - stackRect.top,
+        bottom: rect.bottom - stackRect.top,
+      };
+    }
+    return { boxes };
+  });
+}
+
+function routeHops(segments, geometry) {
+  if (!segments || geometry.some((card) => !card)) return null;
+  return segments.map((segment, hop) => {
+    const fromBox = geometry[hop].boxes[segment.from];
+    const toBox = geometry[hop + 1].boxes[segment.to];
+    const inset = Math.min(10, (fromBox.right - fromBox.left) * 0.18);
+    return {
+      from: {
+        x: spreadSlots(segment.count, fromBox.left + inset, fromBox.right - inset)[segment.slot],
+        y: fromBox.bottom,
+      },
+      to: {
+        x: spreadSlots(segment.count, toBox.left + inset, toBox.right - inset)[segment.slot],
+        y: toBox.top,
+      },
+    };
+  });
+}
+
+function distanceToSegment(px, py, ax, ay, bx, by) {
+  const dx = bx - ax;
+  const dy = by - ay;
+  const length = dx * dx + dy * dy;
+  if (length === 0) return Math.hypot(px - ax, py - ay);
+  const t = Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / length));
+  return Math.hypot(px - (ax + t * dx), py - (ay + t * dy));
+}
+
+function nearestRouteIndex(stack, clientX, clientY) {
+  const rect = stack.getBoundingClientRect();
+  const x = clientX - rect.left;
+  const y = clientY - rect.top;
+  let best = -1;
+  let bestDistance = 10;
+  for (const route of stack.routeHits || []) {
+    for (const hop of route.hops) {
+      const distance = distanceToSegment(x, y, hop.from.x, hop.from.y, hop.to.x, hop.to.y);
+      if (distance < bestDistance) {
+        bestDistance = distance;
+        best = route.routeIndex;
+      }
+    }
+  }
+  return best;
+}
+
+function onRouteStackClick(event, templateId) {
+  if (event.target.closest("button, input, a, select, textarea, label")) return;
+  const stack = event.currentTarget;
+  const routeIndex = nearestRouteIndex(stack, event.clientX, event.clientY);
+  if (routeIndex < 0) return;
+  toggleRoute(templateId, routeIndex);
 }
 
 function renderSticky(day) {
@@ -727,5 +1115,7 @@ els.clearDay.addEventListener("click", () => {
 if (!state.selectedDate) {
   state.selectedDate = toIsoDate();
 }
+
+window.addEventListener("resize", scheduleRouteDraw);
 
 render();

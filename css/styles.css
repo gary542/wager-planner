@@ -156,6 +156,7 @@ h3 {
 .btn:focus-visible,
 .outcome:focus-visible,
 .odds-input:focus,
+.perm-route-button:focus-visible,
 .template-tab:focus-visible {
   outline: 3px solid var(--focus);
   outline-offset: 2px;
@@ -176,6 +177,163 @@ h3 {
   flex-direction: column;
   gap: 0.75rem;
   margin-top: 0.85rem;
+}
+
+.route-stack {
+  position: relative;
+}
+
+.route-arrows {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  z-index: 1;
+}
+
+.route-stack .match-card {
+  background: var(--card);
+}
+
+.route-stack .match-meta span,
+.route-stack .match-teams,
+.route-stack .match-flag,
+.route-stack .outcome,
+.route-stack .odds-input,
+.route-stack .match-toolbar .btn {
+  position: relative;
+  z-index: 2;
+}
+
+.route-stack .match-meta span,
+.route-stack .match-teams,
+.route-stack .match-flag {
+  width: fit-content;
+  max-width: 100%;
+  background: var(--card);
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
+}
+
+.route-stack .match-teams,
+.route-stack .match-flag {
+  padding: 0.05rem 0.2rem;
+  margin-left: -0.2rem;
+}
+
+.route-stack .odds-input {
+  background: rgba(255, 253, 248, 0.78);
+}
+
+.route-stack .match-toolbar .btn-secondary,
+.route-stack .match-toolbar .btn-danger {
+  background: var(--card);
+}
+
+.route-controls {
+  display: grid;
+  gap: 0.65rem;
+  margin-top: 0.85rem;
+  padding: 0.75rem 0.85rem;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: #fff;
+}
+
+.route-label {
+  margin: 0;
+  font-weight: 800;
+}
+
+.route-path,
+.route-odds {
+  margin: 0.25rem 0 0;
+}
+
+.route-highlight-heading,
+.route-text-title,
+.perm-index {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+}
+
+.route-highlight-heading {
+  margin: 0;
+  font-weight: 800;
+}
+
+.route-swatch {
+  width: 0.85rem;
+  height: 0.85rem;
+  border-radius: 999px;
+  border: 1px solid rgba(28, 25, 23, 0.35);
+  flex: 0 0 auto;
+}
+
+.route-list-block {
+  margin-top: 0.95rem;
+}
+
+.route-text-list {
+  list-style: none;
+  padding: 0;
+  margin: 0.5rem 0 0.85rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+}
+
+.route-text-list li {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: #fff;
+}
+
+.route-text-list li.is-selected-route {
+  border-color: #164e36;
+  box-shadow: 0 0 0 2px #164e36;
+}
+
+.route-text-button {
+  display: grid;
+  gap: 0.2rem;
+  width: 100%;
+  padding: 0.65rem 0.75rem;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.route-text-path {
+  color: var(--ink);
+}
+
+.route-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.outcome.is-on-route {
+  box-shadow: 0 0 0 3px #164e36;
+}
+
+.outcome-box.is-on-route .odds-input {
+  border-color: #164e36;
+}
+
+.perm-list li.is-selected-route {
+  border-color: #164e36;
+  box-shadow: 0 0 0 2px #164e36;
+}
+
+.perm-route-button {
+  margin-top: 0.55rem;
 }
 
 .match-card {
@@ -247,7 +405,7 @@ h3 {
   font: inherit;
   font-size: 0.95rem;
   text-align: center;
-  background: white;
+  background: rgba(255, 253, 248, 0.78);
   color: var(--ink);
   font-variant-numeric: tabular-nums;
 }

@@ -1,6 +1,6 @@
 # Wager planner
 
-Personal soccer wager planner for Gary Westwood. Stage 1 is the paper-style card of the day's matches in **W/D/L** (home win / draw / away win), with each outcome switchable so it drops out of the permutations. Stage 2 marks outcome pairs that share more than 3 permutations. Stage 3 turns that card into Template 1 and lets a match be exchanged for an unused match to make further templates. Stage 4 adds odds under each outcome and a total for every permutation. Stage 5 lists, for each template, the outcomes switched off while another outcome of the same match is still on.
+Personal soccer wager planner for Gary Westwood. Stage 1 is the paper-style card of the day's matches in **W/D/L** (home win / draw / away win), with each outcome switchable so it drops out of the permutations. Stage 2 marks outcome pairs that share more than 3 permutations. Stage 3 turns that card into Template 1 and lets a match be exchanged for an unused match to make further templates. Stage 4 adds odds under each outcome and a total for every permutation. Stage 5 lists, for each template, the outcomes switched off while another outcome of the same match is still on. Stage 6 draws every current permutation's route down each template's W/D/L boxes, each in its own colour.
 
 Later stages can add more of the paper layout. Matches, outcome toggles, permutation counting, and pair-limit marking stay in separate modules so those additions can land without rewriting the core.
 
@@ -52,6 +52,17 @@ Later stages can add more of the paper layout. Matches, outcome toggles, permuta
 - Each listed outcome shows its match, kick-off, and odds if odds are entered. Matches stay in kick-off order, with a count. An empty list says so.
 - The list updates when outcomes are toggled, matches are exchanged, or the template changes.
 
+## What stage 6 does
+
+- Each template draws every current permutation's route on its W/D/L boxes, each route in its own colour.
+- Each route is a straight line from the bottom of its chosen box to the top of the chosen box on the next match. The line goes straight down when the outcome stays the same, and diagonally when it changes. Routes that share a segment are fanned across the box so the colours stay apart.
+- The default view shows every route, with none highlighted. Previous route and Next route step a highlight through the permutations. A highlighted route is thicker and fully opaque, and the others fade.
+- Each route's colour appears as a swatch in the permutation list and in the route list, next to that wager and its **Total odds**.
+- Tap a permutation, a route in the route list, or a drawn route to highlight it. Tap it again to clear the highlight.
+- Switched-off outcomes never appear on a route. Each template keeps its own drawing and highlight.
+- If the highlighted permutation disappears after a toggle, the highlight clears. When the count is 0, no routes are drawn.
+- The highlight stays in the page. It is not added to the saved day.
+
 No ads, no analytics, no paid odds or fixtures APIs.
 
 ## Run locally
@@ -70,7 +81,7 @@ Open [http://localhost:3000](http://localhost:3000).
 npm test
 ```
 
-Tests cover permutation counting, listing, pagination, pair-limit marking, templates, exchanges, odds totals, unused-outcome lists, and saving/loading a day.
+Tests cover permutation counting, listing, pagination, pair-limit marking, templates, exchanges, odds totals, unused-outcome lists, permutation routes, and saving/loading a day.
 
 ## Project layout
 
@@ -80,6 +91,7 @@ Tests cover permutation counting, listing, pagination, pair-limit marking, templ
 - `js/templates.js` — templates, unused matches, and exchanges
 - `js/odds.js` — odds parsing and permutation totals
 - `js/unusedOutcomes.js` — per-template unused-outcome lists
+- `js/routes.js` — mapping a permutation onto its W/D/L route
 - `js/model.js` — match records and the sample day
 - `js/storage.js` — `localStorage` persistence
 - `js/dates.js` — local wagering-day helpers

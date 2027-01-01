@@ -1,8 +1,8 @@
 {
   "name": "wager-planner",
-  "version": "0.5.0",
+  "version": "0.6.0",
   "private": true,
-  "description": "Personal soccer wager planner: W/D/L outcomes, odds, unused-outcome lists, permutations, and pair-limit marks.",
+  "description": "Personal soccer wager planner: W/D/L outcomes, odds, unused-outcome lists, permutation routes, and pair-limit marks.",
   "type": "module",
   "scripts": {
     "start": "node server.js",
