@@ -63,6 +63,14 @@ Later stages can add more of the paper layout. Matches, outcome toggles, permuta
 - If the highlighted permutation disappears after a toggle, the highlight clears. When the count is 0, no routes are drawn.
 - The highlight stays in the page. It is not added to the saved day.
 
+## Overlay
+
+- The Overlay tab sits beside the template tabs. Tick two or more templates to lay them on one read-only W/D/L stack.
+- The stack shows the union of those templates' matches in kick-off order. Each match says which templates include it, and each W/D/L box carries badges for the templates where that outcome is on. A match that is only in one template is marked as that template only.
+- Every chosen template's routes are drawn in the same box-to-box style. Each route keeps the colour it has in its own template view. Line style shows the template: Template 1 solid, Template 2 dashed, Template 3 dotted, and so on, as the legend explains. If a template does not include a match, its routes skip that match in the side gap and do not cross that match's W/D/L boxes.
+- Tap a route to highlight it and see its template, outcomes, and Total odds. Tap a legend entry to mute or restore that template's lines. Outcome changes still happen in each template's own view.
+- Overlay choices stay in the page. They are not added to the saved day.
+
 No ads, no analytics, no paid odds or fixtures APIs.
 
 ## Run locally
@@ -81,7 +89,7 @@ Open [http://localhost:3000](http://localhost:3000).
 npm test
 ```
 
-Tests cover permutation counting, listing, pagination, pair-limit marking, templates, exchanges, odds totals, unused-outcome lists, permutation routes, and saving/loading a day.
+Tests cover permutation counting, listing, pagination, pair-limit marking, templates, exchanges, odds totals, unused-outcome lists, permutation routes, overlay match merging, and saving/loading a day.
 
 ## Project layout
 
@@ -92,6 +100,7 @@ Tests cover permutation counting, listing, pagination, pair-limit marking, templ
 - `js/odds.js` — odds parsing and permutation totals
 - `js/unusedOutcomes.js` — per-template unused-outcome lists
 - `js/routes.js` — mapping a permutation onto its W/D/L route
+- `js/overlay.js` — merging chosen templates and skipping matches a template does not include
 - `js/model.js` — match records and the sample day
 - `js/storage.js` — `localStorage` persistence
 - `js/dates.js` — local wagering-day helpers
